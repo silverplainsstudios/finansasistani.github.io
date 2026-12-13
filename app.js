@@ -626,6 +626,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
   const amountPattern = /[-+]?(?:\\d{1,3}(?:[ .\\u00a0,]\\d{3})+|\\d+)[,.]\\d{2}/g;
   const datePattern = /\\b(?:\\d{1,2}[./-]\\d{1,2}[./-](?:20\\d{2}|\\d{2})|20\\d{2}[-/.]\\d{1,2}[-/.]\\d{1,2})\\b/g;
   let inTransactions = false;
+  let headerDateSeen = false, headerAmountSeen = false, headerDescriptionSeen = false;
   let dates = [];
   let titleParts = [];
   const transactions = [];
