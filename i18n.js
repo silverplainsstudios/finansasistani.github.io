@@ -60,6 +60,9 @@ window.I18N = {
     rawReadableTextTitle: "Okunabilir Döküman Metni",
     confirmImportBtn: "✓ Seçili İşlemleri Hesaba Ekle",
     cancelImportBtn: "Kapat",
+    importNothingSelected: "İçe aktarmak için en az bir işlemi seçin.",
+    importInvalidAmount: "Seçili işlemlerde geçerli tutar yok. Tutarı kontrol edip yeniden deneyin.",
+    importSaveFailed: "İşlemler kaydedilemedi. Bağlantıyı kontrol edip yeniden deneyin.",
     viewReceiptBtn: "📄 Dekont",
     modalReceiptTitle: "Yüklenen Dekont & Okunabilir Metin",
 
@@ -269,6 +272,9 @@ window.I18N = {
     rawReadableTextTitle: "Lesbarer Dokumententext",
     confirmImportBtn: "✓ Ausgewählte Buchungen übernehmen",
     cancelImportBtn: "Schließen",
+    importNothingSelected: "Wählen Sie mindestens eine Buchung zum Import aus.",
+    importInvalidAmount: "Die ausgewählten Buchungen haben keinen gültigen Betrag. Bitte prüfen Sie den Betrag und versuchen Sie es erneut.",
+    importSaveFailed: "Die Buchungen konnten nicht gespeichert werden. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
     viewReceiptBtn: "📄 Beleg",
     modalReceiptTitle: "Originalbeleg & Ausgelesener Text",
 
@@ -473,6 +479,9 @@ window.I18N = {
     rawReadableTextTitle: "Readable Extracted Text",
     confirmImportBtn: "✓ Add Selected Transactions",
     cancelImportBtn: "Close",
+    importNothingSelected: "Select at least one transaction to import.",
+    importInvalidAmount: "The selected transactions have no valid amount. Check the amount and try again.",
+    importSaveFailed: "The transactions could not be saved. Check your connection and try again.",
     viewReceiptBtn: "📄 Receipt",
     modalReceiptTitle: "Uploaded Document & Readable Text",
 
