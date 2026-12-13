@@ -320,60 +320,338 @@ function analyzeMonthLocal(transactions, year, month, todayISO, monthlySavingsGo
   };
 }
 
-function parseReceiptTextClientFallback(rawText, filename = "") {
-  const low = rawText.toLowerCase();
-  let lang = "en";
-  if (/(überweisung|betrag|summe|rechnung|empfänger|mwst|einkauf|datum)/.test(low)) lang = "de";
-  else if (/(dekont|tutar|toplam|fatura|alıcı|ödeme|kdv)/.test(low)) lang = "tr";
+function importWarning(messageKey) {
+  const messages = {
+    tr: {
+      noRows: "Bu dosyadan güvenle okunabilen işlem satırı bulunamadı. Yanlış tutar üretmemek için içe aktarılacak kayıt oluşturmadım.",
+      csv: "CSV başlıkları tanınmadı. Tarih ve tutar/borç/alacak sütunlarını içeren işlem tablosunu dışa aktarıp tekrar deneyin.",
+      pdf: "PDF'de seçilebilir metin bulunamadı. Dosya taranmış olabilir; yerel modda OCR yapılamıyor."
+    },
+    de: {
+      noRows: "Es wurden keine Buchungszeilen zuverlässig erkannt. Zum Schutz vor falschen Beträgen wurde kein Eintrag erstellt.",
+      csv: "CSV-Spalten wurden nicht erkannt. Exportieren Sie die Buchungstabelle mit Datum und Betrag/Soll/Haben erneut.",
+      pdf: "Im PDF wurde kein auswählbarer Text gefunden. Es ist möglicherweise ein Scan; lokal ist keine OCR verfügbar."
+    },
+    en: {
+      noRows: "No transaction rows could be read reliably. No entry was created to avoid inventing an amount.",
+      csv: "CSV columns were not recognized. Export the transaction table with date and amount/debit/credit columns and try again.",
+      pdf: "No selectable text was found in the PDF. It may be a scan; local OCR is not available."
+    }
+  };
+  return (messages[state.lang] || messages.tr)[messageKey] || messages.tr.noRows;
+}
 
-  let currency = state.baseCurrency;
-  if (/(€|\beur\b|\beuro\b)/i.test(rawText)) currency = "EUR";
-  else if (/(\$|\busd\b)/i.test(rawText)) currency = "USD";
-  else if (/(₺|\btry\b|\btl\b)/i.test(rawText)) currency = "TRY";
+function detectTextLanguage(text) {
+  const low = String(text || "").toLowerCase();
+  if (/(überweisung|betrag|summe|rechnung|empfänger|mwst|einkauf|buchungstag)/.test(low)) return "de";
+  if (/(dekont|tutar|toplam|fatura|alıcı|ödeme|kdv|işlem|hesap özeti)/.test(low)) return "tr";
+  return "en";
+}
 
-  let txDate = state.todayStr;
-  const mDot = rawText.match(/\b([0-3]?\d)\.([0-1]?\d)\.(20\d{2})\b/);
-  const mIso = rawText.match(/\b(20\d{2})-(0[1-9]|1[0-2])-([0-3]\d)\b/);
-  if (mIso) txDate = mIso[0];
-  else if (mDot) txDate = `${mDot[3]}-${mDot[2].padStart(2, "0")}-${mDot[1].padStart(2, "0")}`;
+function detectCurrency(text, fallback = state.baseCurrency) {
+  const value = String(text || "");
+  if (/(€|\beur\b|\beuro\b)/i.test(value)) return "EUR";
+  if (/(\$|\busd\b)/i.test(value)) return "USD";
+  if (/(₺|\btry\b|\btl\b)/i.test(value)) return "TRY";
+  return fallback || "TRY";
+}
 
-  let amount = 0;
-  const nums = [...rawText.matchAll(/(\d{1,3}(?:[.,]\d{3})*[.,]\d{2})/g)];
-  if (nums.length) {
-    const parsedNums = nums.map((m) => {
-      let s = m[1];
-      if (s.includes(",") && s.includes(".")) {
-        s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
-      } else if (s.includes(",")) {
-        s = s.replace(",", ".");
-      }
-      return parseFloat(s) || 0;
-    });
-    amount = Math.max(...parsedNums);
+function normalizeImportHeader(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/ı/g, "i")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseLocalizedMoney(value) {
+  let text = String(value || "").trim();
+  if (!text) return null;
+  const negative = /^\s*\(.*\)\s*$/.test(text) || /^\s*-/.test(text) || /-\s*$/.test(text);
+  text = text.replace(/[()]/g, "").replace(/[^\d.,]/g, "");
+  if (!/\d/.test(text)) return null;
+
+  const comma = text.lastIndexOf(",");
+  const dot = text.lastIndexOf(".");
+  if (comma >= 0 && dot >= 0) {
+    const decimal = comma > dot ? "," : ".";
+    const thousands = decimal === "," ? /\./g : /,/g;
+    text = text.replace(thousands, "");
+    if (decimal === ",") text = text.replace(",", ".");
+    else text = text.replace(/,/g, "");
+  } else if (comma >= 0 || dot >= 0) {
+    const sep = comma >= 0 ? "," : ".";
+    const last = text.length - text.lastIndexOf(sep) - 1;
+    if (last === 1 || last === 2) {
+      text = text.replace(sep, ".");
+      const other = sep === "," ? /,/g : /,/g;
+      text = text.replace(other, "");
+    } else {
+      text = text.replace(/[,.]/g, "");
+    }
+  }
+  const number = Number(text);
+  if (!Number.isFinite(number)) return null;
+  return negative ? -Math.abs(number) : number;
+}
+
+function parseDelimitedRows(rawText) {
+  const sample = String(rawText || "").split(/\r?\n/).filter((line) => line.trim()).slice(0, 8).join("\n");
+  const delimiters = [";", "\t", ","];
+  let delimiter = ";", best = -1;
+  for (const candidate of delimiters) {
+    let count = 0, quoted = false;
+    for (const ch of sample) {
+      if (ch === '"') quoted = !quoted;
+      else if (!quoted && ch === candidate) count++;
+    }
+    if (count > best) { best = count; delimiter = candidate; }
   }
 
-  const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const title = lines[0] ? lines[0].slice(0, 75) : (filename || "Receipt");
-  const isIncome = /(gehalt|gutschrift|salary|payroll|maaş)/.test(low);
-  let category = isIncome ? "salary" : "other_expense";
-  if (!isIncome) {
-    if (/(rewe|edeka|lidl|aldi|grocery|whole foods|migros|market)/.test(low)) category = "groceries";
-    else if (/(miete|vonovia|rent|kira)/.test(low)) category = "housing";
-    else if (/(strom|stadtwerke|telekom|vodafone|utility|fatura|elektrik)/.test(low)) category = "bills";
-    else if (/(cloud|subscription|netflix|spotify|adobe|abonelik)/.test(low)) category = "subscriptions";
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  const text = String(rawText || "").replace(/^\uFEFF/, "");
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (quoted && text[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = !quoted;
+    } else if (!quoted && ch === delimiter) {
+      row.push(cell.trim()); cell = "";
+    } else if (!quoted && (ch === "\n" || ch === "\r")) {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell.trim()); cell = "";
+      if (row.some((value) => value !== "")) rows.push(row);
+      row = [];
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell.trim());
+  if (row.some((value) => value !== "")) rows.push(row);
+  return rows;
+}
+
+function parseStatementDate(value) {
+  const text = String(value || "").trim();
+  let match = text.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/);
+  if (match) return `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
+  match = text.match(/\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2}|\d{2})\b/);
+  if (!match) return "";
+  const year = match[3].length === 2 ? `20${match[3]}` : match[3];
+  return `${year}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}`;
+}
+
+function inferImportedCategory(title, type) {
+  const text = String(title || "").toLowerCase();
+  if (type === "income") {
+    return /(salary|payroll|gehalt|maaş|maas|ücret|ucret)/.test(text) ? "salary" : "side_income";
+  }
+  if (/(rent|miete|kira|konut)/.test(text)) return "housing";
+  if (/(market|grocery|rewe|edeka|lidl|aldi|migros|bim|carrefour)/.test(text)) return "groceries";
+  if (/(bill|utility|strom|fatura|elektrik|su|water|internet|telekom|vodafone)/.test(text)) return "bills";
+  if (/(restaurant|dining|cafe|kahve|restoran|yemek)/.test(text)) return "dining";
+  return "other_expense";
+}
+
+function createImportedTransaction(title, amount, currency, date, type) {
+  const category = inferImportedCategory(title, type);
+  return {
+    id: crypto.randomUUID(),
+    title: String(title || (type === "income" ? "Banka geliri" : "Banka işlemi")).slice(0, 120),
+    amount: Math.abs(amount),
+    currency,
+    type,
+    category,
+    recurrence: type === "income" || ["housing", "bills", "subscriptions"].includes(category) ? "fixed" : "variable",
+    priority: "essential",
+    status: "paid",
+    date: date || state.todayStr,
+    notes: ""
+  };
+}
+
+function parseBankStatementCsv(rawText, filename = "") {
+  const rows = parseDelimitedRows(rawText);
+  const normalized = (row) => row.map(normalizeImportHeader);
+  const isDate = (header) => /(^| )(tarih|date|datum|buchungstag|booking date|transaction date|islem tarihi|valuta|valutadatum)( |$)/.test(header);
+  const isBalance = (header) => /(bakiye|balance|saldo|available balance|kontostand)/.test(header);
+  const isDebit = (header) => /(borc|debit|soll|withdrawal|auszahlung|outgoing)/.test(header);
+  const isCredit = (header) => /(alacak|credit|haben|deposit|einzahlung|incoming)/.test(header);
+  const isAmount = (header) => !isBalance(header) && /(tutar|betrag|amount|umsatz|transaction value|transfer amount)/.test(header);
+
+  let headerRow = -1, headers = [], dateIndex = -1, amountIndex = -1, descriptionIndex = -1;
+  let debitIndexes = [], creditIndexes = [];
+  for (let r = 0; r < Math.min(rows.length, 25); r++) {
+    const candidate = normalized(rows[r]);
+    const d = candidate.findIndex(isDate);
+    const debits = candidate.map((h, i) => isDebit(h) ? i : -1).filter((i) => i >= 0 && !isBalance(candidate[i]));
+    const credits = candidate.map((h, i) => isCredit(h) ? i : -1).filter((i) => i >= 0 && !isBalance(candidate[i]));
+    const amount = candidate.findIndex(isAmount);
+    if (d >= 0 && (amount >= 0 || debits.length || credits.length)) {
+      headerRow = r; headers = candidate; dateIndex = d; amountIndex = amount;
+      debitIndexes = debits; creditIndexes = credits;
+      descriptionIndex = candidate.findIndex((h) => /(aciklama|description|details|detail|merchant|payee|alici|gonderen|islem adi|verwendungszweck|empfanger|auftraggeber|islem turu)/.test(h));
+      break;
+    }
+  }
+
+  const currency = detectCurrency(`${filename} ${rows.slice(0, 25).flat().join(" ")}`);
+  if (headerRow < 0) {
+    return { ok: true, doc_id: crypto.randomUUID(), filename, detected_language: detectTextLanguage(rawText), detected_currency: currency, raw_text: rawText, transactions: [], warning: importWarning("csv") };
+  }
+
+  const transactions = [];
+  for (const row of rows.slice(headerRow + 1)) {
+    const date = parseStatementDate(row[dateIndex]);
+    if (!date) continue;
+    const title = descriptionIndex >= 0 ? row[descriptionIndex] : "";
+    if (/(opening balance|closing balance|balance brought forward|opening saldo|closing saldo|anfangssaldo|schlusssaldo|acilis bakiyesi|kapanis bakiyesi|devir bakiyesi|toplam toplam)/i.test(title)) continue;
+
+    let amount = null, type = "";
+    for (const index of debitIndexes) {
+      const value = parseLocalizedMoney(row[index]);
+      if (value !== null && value !== 0) { amount = Math.abs(value); type = "expense"; break; }
+    }
+    if (amount === null) {
+      for (const index of creditIndexes) {
+        const value = parseLocalizedMoney(row[index]);
+        if (value !== null && value !== 0) { amount = Math.abs(value); type = "income"; break; }
+      }
+    }
+    if (amount === null && amountIndex >= 0) {
+      const value = parseLocalizedMoney(row[amountIndex]);
+      if (value !== null && value !== 0) {
+        amount = Math.abs(value);
+        const rowText = row.join(" ").toLowerCase();
+        type = value < 0 || /(debit|borc|soll|withdrawal|harcama|odeme|card payment)/i.test(rowText) ? "expense" : "income";
+      }
+    }
+    if (amount === null || !type) continue;
+    const rowCurrency = detectCurrency(`${row.join(" ")} ${headers.join(" ")}`, currency);
+    transactions.push(createImportedTransaction(title || "Banka işlemi", amount, rowCurrency, date, type));
   }
 
   return {
-    ok: true,
-    doc_id: crypto.randomUUID(),
-    detected_language: lang,
-    detected_currency: currency,
-    raw_text: rawText,
-    transactions: [{
-      title, amount, currency, type: isIncome ? "income" : "expense",
-      category, recurrence: (category === "housing" || category === "bills" || category === "subscriptions") ? "fixed" : "variable",
-      priority: "essential", status: "paid", date: txDate, notes: ""
-    }]
+    ok: true, doc_id: crypto.randomUUID(), filename,
+    detected_language: detectTextLanguage(rawText), detected_currency: currency,
+    raw_text: rawText, transactions,
+    warning: transactions.length ? "" : importWarning("noRows")
+  };
+}
+
+function parseStatementPdfText(rawText, filename = "") {
+  const statementLike = /(hesap (ozeti|hareketleri)|ekstre|account statement|bank statement|kontoauszug|transactions)/i.test(`${filename} ${rawText.slice(0, 1800)}`);
+  if (!statementLike) return null;
+  const lines = String(rawText || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const transactions = [];
+  const moneyPattern = /[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}/g;
+
+  for (const line of lines) {
+    const dateMatch = line.match(/\b(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:20\d{2}|\d{2}))\b/);
+    if (!dateMatch) continue;
+    const date = parseStatementDate(dateMatch[0]);
+    const rest = line.replace(dateMatch[0], " ");
+    const amounts = [...rest.matchAll(moneyPattern)];
+    if (amounts.length !== 1) continue;
+    const amount = parseLocalizedMoney(amounts[0][0]);
+    if (amount === null || amount === 0) continue;
+    const title = rest.replace(amounts[0][0], " ").replace(/[|\t]+/g, " ").replace(/\s+/g, " ").trim();
+    if (!title || /(opening balance|closing balance|anfangssaldo|schlusssaldo|acilis bakiyesi|kapanis bakiyesi|bakiye devir)/i.test(title)) continue;
+    const type = amount < 0 || /(debit|borc|soll|withdrawal|harcama|odeme|kart harcamasi)/i.test(title) ? "expense" : "income";
+    transactions.push(createImportedTransaction(title, amount, detectCurrency(line, detectCurrency(rawText)), date, type));
+  }
+
+  return {
+    ok: true, doc_id: crypto.randomUUID(), filename,
+    detected_language: detectTextLanguage(rawText),
+    detected_currency: detectCurrency(rawText),
+    raw_text: rawText, transactions,
+    warning: transactions.length ? "" : importWarning("noRows")
+  };
+}
+
+async function extractPdfTextFromFile(file) {
+  if (!window.pdfjsLib) throw new Error("PDF.js unavailable");
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdf.worker.min.js", document.baseURI).toString();
+  const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const pages = [];
+  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+    const page = await pdf.getPage(pageNumber);
+    const content = await page.getTextContent();
+    const lines = new Map();
+    for (const item of content.items) {
+      const value = String(item.str || "").trim();
+      if (!value) continue;
+      const y = Math.round(Number(item.transform?.[5] || 0) / 2) * 2;
+      if (!lines.has(y)) lines.set(y, []);
+      lines.get(y).push({ x: Number(item.transform?.[4] || 0), value });
+    }
+    pages.push([...lines.entries()]
+      .sort((a, b) => b[0] - a[0])
+      .map(([, items]) => items.sort((a, b) => a.x - b.x).map((item) => item.value).join("  "))
+      .join("\n"));
+  }
+  return pages.join("\n").trim();
+}
+
+function parseReceiptTextClientFallback(rawText, filename = "") {
+  const text = String(rawText || "");
+  const low = text.toLowerCase();
+  const lang = detectTextLanguage(text);
+  const currency = detectCurrency(text);
+  const statement = parseStatementPdfText(text, filename);
+  if (statement) return statement;
+
+  let txDate = state.todayStr;
+  const mDot = text.match(/\b([0-3]?\d)\.([0-1]?\d)\.(20\d{2})\b/);
+  const mIso = text.match(/\b(20\d{2})-(0[1-9]|1[0-2])-([0-3]\d)\b/);
+  if (mIso) txDate = mIso[0];
+  else if (mDot) txDate = `${mDot[3]}-${mDot[2].padStart(2, "0")}-${mDot[1].padStart(2, "0")}`;
+
+  const moneyPattern = /[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}/g;
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const labeled = [];
+  for (const line of lines) {
+    if (/subtotal|ara toplam|zwischenbetrag/i.test(line)) continue;
+    if (!/(total|toplam|tutar|betrag|summe|amount paid|endbetrag|gesamtbetrag)/i.test(line)) continue;
+    const values = [...line.matchAll(moneyPattern)];
+    if (values.length === 1) {
+      const label = normalizeImportHeader(line);
+      const rank = /(total amount paid|amount paid|endbetrag|gesamtbetrag|toplam)/.test(label) ? 3 : 1;
+      labeled.push({ amount: parseLocalizedMoney(values[0][0]), rank });
+    }
+  }
+
+  let amount = null;
+  if (labeled.length) {
+    const highest = Math.max(...labeled.map((item) => item.rank));
+    const top = labeled.filter((item) => item.rank === highest);
+    if (top.length === 1) amount = top[0].amount;
+  } else {
+    const allValues = [...text.matchAll(moneyPattern)];
+    if (allValues.length === 1) amount = parseLocalizedMoney(allValues[0][0]);
+  }
+
+  if (amount === null || amount === 0) {
+    return {
+      ok: true, doc_id: crypto.randomUUID(), filename,
+      detected_language: lang, detected_currency: currency,
+      raw_text: text, transactions: [], warning: importWarning("noRows")
+    };
+  }
+
+  const title = lines[0] ? lines[0].slice(0, 75) : (filename || "Dekont");
+  const isIncome = /(gehalt|gutschrift|salary|payroll|maaş|maas|salary|income)/.test(low);
+  const category = inferImportedCategory(`${title} ${low}`, isIncome ? "income" : "expense");
+  return {
+    ok: true, doc_id: crypto.randomUUID(),
+    detected_language: lang, detected_currency: currency,
+    raw_text: text,
+    transactions: [createImportedTransaction(title, amount, currency, txDate, isIncome ? "income" : "expense")],
+    warning: ""
   };
 }
 
@@ -1112,31 +1390,82 @@ async function analyzeUploadedFile(file) {
   bar.classList.remove("hidden");
 
   try {
-    const b64 = await fileToBase64(file);
-    let parsed = null;
-    if (window.location.protocol.startsWith("http")) {
+    const lowerName = String(file.name || "").toLowerCase();
+    const isCsv = lowerName.endsWith(".csv") || file.type === "text/csv";
+    const isPdf = lowerName.endsWith(".pdf") || file.type === "application/pdf";
+    let rawText = "";
+    let localParsed = null;
+    let serverParsed = null;
+
+    if (isCsv) {
+      rawText = await file.text();
+      localParsed = parseBankStatementCsv(rawText, file.name);
+    } else if (isPdf) {
       try {
+        rawText = await extractPdfTextFromFile(file);
+        if (rawText) {
+          localParsed = parseReceiptTextClientFallback(rawText, file.name);
+          if (!localParsed.transactions.length && !localParsed.warning) localParsed.warning = importWarning("noRows");
+        } else {
+          localParsed = {
+            ok: true, doc_id: crypto.randomUUID(), filename: file.name,
+            detected_language: "tr", detected_currency: state.baseCurrency,
+            raw_text: "", transactions: [], warning: importWarning("pdf")
+          };
+        }
+      } catch (_) {
+        localParsed = {
+          ok: true, doc_id: crypto.randomUUID(), filename: file.name,
+          detected_language: "tr", detected_currency: state.baseCurrency,
+          raw_text: "", transactions: [], warning: importWarning("pdf")
+        };
+      }
+    } else if (lowerName.endsWith(".txt") || file.type.startsWith("text/")) {
+      rawText = await file.text();
+      localParsed = parseReceiptTextClientFallback(rawText, file.name);
+    } else {
+      localParsed = {
+        ok: true, doc_id: crypto.randomUUID(), filename: file.name,
+        detected_language: "tr", detected_currency: state.baseCurrency,
+        raw_text: "", transactions: [], warning: importWarning("noRows")
+      };
+    }
+
+    if (state.useApi && (!localParsed || !localParsed.transactions.length)) {
+      try {
+        const contentBase64 = await fileToBase64(file);
         const res = await fetch("/api/documents/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             filename: file.name,
             mime_type: file.type || "application/octet-stream",
-            content_base64: b64,
+            content_base64: contentBase64,
             default_currency: state.baseCurrency
           })
         });
-        if (res.ok) parsed = await res.json();
+        if (res.ok) {
+          const candidate = await res.json();
+          if (candidate && Array.isArray(candidate.transactions) && candidate.transactions.length) serverParsed = candidate;
+        }
       } catch (_) {}
     }
-    if (!parsed) {
-      const txt = await file.text();
-      parsed = parseReceiptTextClientFallback(txt, file.name);
-    }
+
+    const parsed = localParsed && localParsed.transactions.length
+      ? { ...localParsed, doc_id: serverParsed?.doc_id || localParsed.doc_id }
+      : (serverParsed || localParsed || {
+          ok: true, doc_id: crypto.randomUUID(), filename: file.name,
+          detected_language: "tr", detected_currency: state.baseCurrency,
+          raw_text: rawText, transactions: [], warning: importWarning("noRows")
+        });
+
+    if (!parsed.transactions.length && !parsed.warning) parsed.warning = importWarning("noRows");
+
     if (!state.useApi) {
+      const b64 = await fileToBase64(file);
       state.localDocs[parsed.doc_id] = {
         filename: file.name,
-        extracted_text: parsed.raw_text || "",
+        extracted_text: parsed.raw_text || rawText || "",
         detected_language: parsed.detected_language || "tr",
         created_at: state.todayStr,
         file_url: b64.length < 1800000 ? b64 : ""
@@ -1149,7 +1478,6 @@ async function analyzeUploadedFile(file) {
     bar.classList.add("hidden");
   }
 }
-
 async function analyzeRawReceiptText(rawText, demoName = "dekont_metni.txt") {
   if (!rawText.trim()) return;
   const bar = document.getElementById("docAnalyzingStatus");
@@ -1198,20 +1526,14 @@ function renderParsedDocPreview(parsed) {
   langBadge.textContent = `${tr.detectedLangLabel}: ${langNames[parsed.detected_language] || parsed.detected_language}`;
   pre.textContent = parsed.raw_text || "(Metin bulunamadı — lütfen alanları kontrol edin)";
 
-  const txs = parsed.transactions && parsed.transactions.length
-    ? parsed.transactions
-    : [{
-        title: parsed.filename || "Dekont",
-        amount: 0,
-        currency: state.baseCurrency,
-        type: "expense",
-        category: "other_expense",
-        recurrence: "variable",
-        priority: "essential",
-        status: "paid",
-        date: state.todayStr,
-        notes: ""
-      }];
+  const txs = parsed.transactions || [];
+  const confirmButton = document.getElementById("confirmImportTxsBtn");
+  if (!txs.length) {
+    container.innerHTML = `<div class="empty-state">${escapeHtml(parsed.warning || importWarning("noRows"))}</div>`;
+    confirmButton.disabled = true;
+    return;
+  }
+  confirmButton.disabled = false;
 
   const allCatKeys = [...EXPENSE_CATEGORY_KEYS, ...INCOME_CATEGORY_KEYS];
   const catOptionsHtml = (selected) =>
