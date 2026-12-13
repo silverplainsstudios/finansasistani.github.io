@@ -543,7 +543,8 @@ function parseBankStatementCsv(rawText, filename = "") {
 }
 
 function parseStatementPdfText(rawText, filename = "") {
-  const statementLike = /(hesap (ozeti|hareketleri)|ekstre|account statement|bank statement|kontoauszug|transactions)/i.test(`${filename} ${rawText.slice(0, 1800)}`);
+  const statementProbe = normalizeImportHeader(`${filename} ${rawText.slice(0, 1800)}`).replace(/[_-]+/g, " ");
+  const statementLike = /(hesap (ozeti|hareketleri)|ekstre|account statement|bank statement|kontoauszug|transactions)/.test(statementProbe);
   if (!statementLike) return null;
   const lines = String(rawText || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const transactions = [];
