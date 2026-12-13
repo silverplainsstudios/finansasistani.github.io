@@ -751,3 +751,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--text); }
   .form-actions { flex-direction: column; }
   .card { padding: 13px; }
 }
+
+
+/* Make the reset action easier to spot and tap. */
+.btn-clear-all { min-height: 42px; padding: 0.65rem 1rem; font-size: 0.95rem; font-weight: 700; }
+.import-advice { margin: 0.25rem 0 0; color: var(--text-muted); font-size: 0.88rem; line-height: 1.5; }
