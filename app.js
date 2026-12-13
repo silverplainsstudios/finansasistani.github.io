@@ -586,9 +586,13 @@ async function extractPdfDocumentFromFile(file) {
     for (const item of content.items) {
       const value = String(item.str || "").trim();
       if (!value) continue;
-      const y = Math.round(Number(item.transform?.[5] || 0) / 2) * 2;
-      if (!groups.has(y)) groups.set(y, []);
-      groups.get(y).push({
+      const y = Number(item.transform?.[5] || 0);
+      let baseline = [...groups.keys()].find((candidateY) => Math.abs(candidateY - y) <= 4);
+      if (baseline === undefined) {
+        baseline = y;
+        groups.set(baseline, []);
+      }
+      groups.get(baseline).push({
         x: Number(item.transform?.[4] || 0),
         width: Number(item.width || 0),
         value
