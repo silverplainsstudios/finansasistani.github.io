@@ -12,6 +12,7 @@ const INCOME_CATEGORY_KEYS = [
 ];
 
 const CURRENCY_SYMBOLS = { TRY: "₺", EUR: "€", USD: "$" };
+const MAX_STATEMENT_FILE_BYTES = 25 * 1024 * 1024;
 
 const QUICK_ENTRY_PRESETS = {
   tr: [
@@ -325,17 +326,23 @@ function importWarning(messageKey) {
     tr: {
       noRows: "Bu dosyadan güvenle okunabilen işlem satırı bulunamadı. Yanlış tutar üretmemek için içe aktarılacak kayıt oluşturmadım.",
       csv: "CSV başlıkları tanınmadı. Tarih ve tutar/borç/alacak sütunlarını içeren işlem tablosunu dışa aktarıp tekrar deneyin.",
-      pdf: "PDF'de seçilebilir metin bulunamadı. Dosya taranmış olabilir; yerel modda OCR yapılamıyor."
+      pdf: "PDF'de seçilebilir metin bulunamadı. Dosya taranmış olabilir; manuel giriş deneyin.",
+      readError: "Dosya okunamadı. Bozuk veya şifreli olabilir; yeniden dışa aktarın ya da işlemleri manuel ekleyin.",
+      fileTooLarge: "Dosya 25 MB sınırını aşıyor. Ekstreyi daha küçük bir tarih aralığıyla yeniden dışa aktarın."
     },
     de: {
       noRows: "Es wurden keine Buchungszeilen zuverlässig erkannt. Zum Schutz vor falschen Beträgen wurde kein Eintrag erstellt.",
       csv: "CSV-Spalten wurden nicht erkannt. Exportieren Sie die Buchungstabelle mit Datum und Betrag/Soll/Haben erneut.",
-      pdf: "Im PDF wurde kein auswählbarer Text gefunden. Es ist möglicherweise ein Scan; lokal ist keine OCR verfügbar."
+      pdf: "Im PDF wurde kein auswählbarer Text gefunden. Es ist möglicherweise ein Scan; bitte manuell erfassen.",
+      readError: "Die Datei konnte nicht gelesen werden. Sie ist möglicherweise beschädigt oder verschlüsselt; exportieren Sie sie erneut oder erfassen Sie Buchungen manuell.",
+      fileTooLarge: "Die Datei überschreitet 25 MB. Exportieren Sie einen kleineren Zeitraum."
     },
     en: {
       noRows: "No transaction rows could be read reliably. No entry was created to avoid inventing an amount.",
       csv: "CSV columns were not recognized. Export the transaction table with date and amount/debit/credit columns and try again.",
-      pdf: "No selectable text was found in the PDF. It may be a scan; local OCR is not available."
+      pdf: "No selectable text was found in the PDF. It may be scanned; enter the transactions manually.",
+      readError: "The file could not be read. It may be damaged or encrypted; export it again or enter transactions manually.",
+      fileTooLarge: "The file exceeds 25 MB. Export a shorter statement period."
     }
   };
   return (messages[state.lang] || messages.tr)[messageKey] || messages.tr.noRows;
@@ -369,7 +376,7 @@ function normalizeImportHeader(value) {
 function parseLocalizedMoney(value) {
   let text = String(value || "").trim();
   if (!text) return null;
-  const negative = /^\s*\(.*\)\s*$/.test(text) || /^\s*-/.test(text) || /-\s*$/.test(text);
+  const negative = /^\s*\(.*\)\s*$/.test(text) || /^\s*[-−]/.test(text) || /\d\s*[-−]\s*(?:(?:EUR|USD|TRY|GBP|CHF)\s*)?$/i.test(text) || /\d\s*(?:(?:EUR|USD|TRY|GBP|CHF)\s*)?[-−]\s*(?:(?:EUR|USD|TRY|GBP|CHF)|€|\$|£)?\s*$/i.test(text);
   text = text.replace(/[()]/g, "").replace(/[^\d.,]/g, "");
   if (!/\d/.test(text)) return null;
 
@@ -444,6 +451,11 @@ function parseStatementDate(value) {
   return `${year}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}`;
 }
 
+function isBalanceSummaryText(value) {
+  const text = normalizeImportHeader(value);
+  return /(opening balance|closing balance|account balance|balance brought forward|balance carried forward|brought forward|carried forward|starting balance|ending balance|opening saldo|closing saldo|kontostand|anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|saldo nach buchung|alter saldo|neuer saldo|acilis bakiyesi|kapanis bakiyesi|devreden bakiye|devir bakiyesi|bakiye devri|onceki bakiye|guncel bakiye|donem basi bakiyesi|donem sonu bakiyesi)/.test(text);
+}
+
 function inferImportedCategory(title, type) {
   const text = String(title || "").toLowerCase();
   if (type === "income") {
@@ -458,7 +470,7 @@ function inferImportedCategory(title, type) {
 
 function explicitStatementSign(amountText) {
   const text = String(amountText || "").replace(/\u2212/g, "-").trim();
-  if (/\([^)]*\d[^)]*\)/.test(text) || /(?:^|[\s(])-\s*(?:(?:EUR|USD|TRY|GBP|CHF|€|\$|£)\s*)?\d/i.test(text) || /\d\s*(?:(?:EUR|USD|TRY|GBP|CHF|€|\$|£)\s*)?-(?:\s|$)/i.test(text)) return "expense";
+  if (/\([^)]*\d[^)]*\)/.test(text) || /(?:^|[\s(])-\s*(?:(?:EUR|USD|TRY|GBP|CHF|€|\$|£)\s*)?\d/i.test(text) || /\d\s*(?:(?:EUR|USD|TRY|GBP|CHF|€|\$|£)\s*)?-(?:\s|$)/i.test(text) || /\d\s*-\s*(?:(?:EUR|USD|TRY|GBP|CHF|€|\$|£)\s*)?$/i.test(text)) return "expense";
   if (/(?:^|[\s(])\+\s*(?:(?:EUR|USD|TRY|GBP|CHF|€|\$|£)\s*)?\d/i.test(text)) return "income";
   return "";
 }
@@ -499,7 +511,7 @@ function parseBankStatementCsv(rawText, filename = "") {
   const isCredit = (header) => /(alacak|credit|haben|deposit|einzahlung|gutschrift|zugang|einnahme|incoming|inflow)/.test(header);
   const isAmount = (header) => !isBalance(header) && /(tutar|betrag|amount|umsatz(?!art)|transaction value|transfer amount|betrag)/.test(header);
 
-  let headerRow = -1, headers = [], dateIndex = -1, amountIndex = -1, descriptionIndex = -1;
+  let headerRow = -1, headers = [], dateIndex = -1, amountIndex = -1, descriptionIndexes = [];
   let debitIndexes = [], creditIndexes = [];
   for (let r = 0; r < Math.min(rows.length, 25); r++) {
     const candidate = normalized(rows[r]);
@@ -510,7 +522,7 @@ function parseBankStatementCsv(rawText, filename = "") {
     if (d >= 0 && (amount >= 0 || debits.length || credits.length)) {
       headerRow = r; headers = candidate; dateIndex = d; amountIndex = amount;
       debitIndexes = debits; creditIndexes = credits;
-      descriptionIndex = candidate.findIndex((h) => /(aciklama|description|details|detail|merchant|payee|alici|gonderen|islem adi|verwendungszweck|empfanger|auftraggeber|buchungstext|name zahlungsbeteiligter|beguenstigter|zahlungspflichtiger|islem turu)/.test(h));
+      descriptionIndexes = candidate.map((h, i) => /(aciklama|description|details|detail|merchant|payee|purpose|memo|reference|message|alici|gonderen|empfanger|sender|recipient|counterparty|auftraggeber|verwendungszweck|beschreibung|buchungstext|umsatztext|name zahlungsbeteiligter|beguenstigter|zahlungspflichtiger|islem adi|islem turu)/.test(h) ? i : -1).filter((i) => i >= 0);
       break;
     }
   }
@@ -524,8 +536,8 @@ function parseBankStatementCsv(rawText, filename = "") {
   for (const row of rows.slice(headerRow + 1)) {
     const date = parseStatementDate(row[dateIndex]) || parseStatementDate(row.join(" "));
     if (!date) continue;
-    const title = descriptionIndex >= 0 ? row[descriptionIndex] : "";
-    if (/(opening balance|closing balance|balance brought forward|opening saldo|closing saldo|anfangssaldo|schlusssaldo|acilis bakiyesi|kapanis bakiyesi|devir bakiyesi|toplam toplam)/i.test(title)) continue;
+    const title = descriptionIndexes.map((index) => row[index] || "").filter(Boolean).join(" ").trim();
+    if (isBalanceSummaryText(title) || isBalanceSummaryText(row.join(" "))) continue;
 
     let amount = null, type = "";
     for (const index of debitIndexes) {
@@ -576,9 +588,9 @@ function parseStatementPdfText(rawText, filename = "") {
     if (amounts.length !== 1) continue;
     const amount = parseLocalizedMoney(amounts[0][0]);
     if (amount === null || amount === 0) continue;
-    const title = rest.replace(amounts[0][0], " ").replace(/[|\t]+/g, " ").replace(/\s+/g, " ").trim();
-    if (!title || /(opening balance|closing balance|anfangssaldo|schlusssaldo|acilis bakiyesi|kapanis bakiyesi|bakiye devir)/i.test(title)) continue;
-    const type = inferStatementType(amount, amounts[0][0], title);
+    const title = rest.replace(amounts[0][0], " ").replace(/[|\t]+/g, " ").replace(/[()]/g, " ").replace(/(^|\s)[+-](?=\s|$)/g, " ").replace(/(^|\s)(?:EUR|USD|TRY|GBP|CHF|€|\$|£)(?=\s|$)/gi, " ").replace(/\s+/g, " ").trim();
+    if (!title || isBalanceSummaryText(title)) continue;
+    const type = inferStatementType(amount, line, title);
     transactions.push(createImportedTransaction(title, amount, detectCurrency(line, detectCurrency(rawText)), date, type));
   }
 
@@ -663,7 +675,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
       }
       continue;
     }
-    if (/(kontostand|saldo nach buchung|anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag)/.test(normalized)) {
+    if (isBalanceSummaryText(line)) {
       dates = []; titleParts = [];
       continue;
     }
@@ -674,12 +686,12 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
       const inlineAmounts = [...line.matchAll(amountPattern)];
       if (inlineAmounts.length === 1) {
         const amount = parseLocalizedMoney(inlineAmounts[0][0]);
-        const inlineTitle = line.replace(datePattern, " ").replace(amountPattern, " ").replace(/\s+/g, " ").trim();
+        const inlineTitle = line.replace(datePattern, " ").replace(amountPattern, " ").replace(/[()]/g, " ").replace(/(^|\s)[+-](?=\s|$)/g, " ").replace(/(^|\s)(?:EUR|USD|TRY|GBP|CHF|€|\$|£)(?=\s|$)/gi, " ").replace(/\s+/g, " ").trim();
         const title = [...titleParts, inlineTitle].filter(Boolean).join(" ").trim();
         const normalizedTitle = normalizeImportHeader(title);
-        if (amount !== null && amount !== 0 && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance|kontostand)/.test(normalizedTitle)) {
+        if (amount !== null && amount !== 0 && !isBalanceSummaryText(title)) {
           const date = parseStatementDate(dates[0]);
-          if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, inferStatementType(amount, inlineAmounts[0][0], title)));
+          if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, inferStatementType(amount, line, title)));
         }
         dates = []; titleParts = [];
       }
@@ -690,9 +702,9 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
       const amount = parseLocalizedMoney(amounts[0][0]);
       const title = titleParts.join(" ").replace(/\s+/g, " ").trim();
       const normalizedTitle = normalizeImportHeader(title);
-      if (amount !== null && amount !== 0 && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance)/.test(normalizedTitle)) {
+      if (amount !== null && amount !== 0 && !isBalanceSummaryText(title)) {
         const date = parseStatementDate(dates[0]);
-        if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, inferStatementType(amount, amounts[0][0], titleParts.join(" "))));
+        if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, inferStatementType(amount, line, titleParts.join(" "))));
       }
       dates = []; titleParts = [];
       continue;
@@ -713,32 +725,38 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
   for (const lines of documentData.pages) {
     const header = lines.find((line) => {
       const normalized = normalizeImportHeader(line.text);
-      const hasDate = /(tarih|buchungstag|buchungsdatum|date)/.test(normalized);
-      const hasDescription = /(aciklama|buchungstext|verwendungszweck|description|payee|merchant)/.test(normalized);
+      const hasDate = /(tarih|datum|buchungstag|buchungsdatum|wertstellung|valuta|date|posting date)/.test(normalized);
+      const hasDescription = /(aciklama|buchungstext|verwendungszweck|beschreibung|umsatztext|description|details|purpose|payee|merchant)/.test(normalized);
       const hasAmount = /(islem tutari|betrag|umsatz|amount)/.test(normalized);
       const hasDebitCredit = /(soll|haben|debit|credit|belastung|gutschrift|borc|alacak|abgang|zugang)/.test(normalized);
       return hasDate && hasDescription && (hasAmount || hasDebitCredit);
     });
     if (!header) continue;
 
-    const dateX = phraseCenter(header.items, "tarih") ?? phraseCenter(header.items, "buchungstag") ?? phraseCenter(header.items, "buchungsdatum") ?? phraseCenter(header.items, "date");
+    const dateX = phraseCenter(header.items, "tarih") ?? phraseCenter(header.items, "buchungstag") ?? phraseCenter(header.items, "buchungsdatum") ?? phraseCenter(header.items, "datum") ?? phraseCenter(header.items, "wertstellung") ?? phraseCenter(header.items, "valutadatum") ?? phraseCenter(header.items, "date");
     const valueDateX = phraseCenter(header.items, "valor tarihi") ?? phraseCenter(header.items, "wertstellung") ?? phraseCenter(header.items, "valutadatum");
-    const descriptionX = phraseCenter(header.items, "aciklama") ?? phraseCenter(header.items, "buchungstext") ?? phraseCenter(header.items, "verwendungszweck") ?? phraseCenter(header.items, "description");
+    const descriptionX = phraseCenter(header.items, "aciklama") ?? phraseCenter(header.items, "buchungstext") ?? phraseCenter(header.items, "verwendungszweck") ?? phraseCenter(header.items, "beschreibung") ?? phraseCenter(header.items, "umsatztext") ?? phraseCenter(header.items, "description") ?? phraseCenter(header.items, "details") ?? phraseCenter(header.items, "purpose") ?? phraseCenter(header.items, "payee") ?? phraseCenter(header.items, "merchant");
+    const channelX = phraseCenter(header.items, "kanal") ?? phraseCenter(header.items, "channel") ?? phraseCenter(header.items, "branch") ?? phraseCenter(header.items, "filiale");
+    const transactionTypeX = phraseCenter(header.items, "islem tipi") ?? phraseCenter(header.items, "transaction type") ?? phraseCenter(header.items, "buchungsart") ?? phraseCenter(header.items, "umsatzart");
     const amountX = phraseCenter(header.items, "islem tutari") ?? phraseCenter(header.items, "betrag") ?? phraseCenter(header.items, "umsatz") ?? phraseCenter(header.items, "amount");
     const debitX = phraseCenter(header.items, "soll") ?? phraseCenter(header.items, "debit") ?? phraseCenter(header.items, "belastung") ?? phraseCenter(header.items, "borc") ?? phraseCenter(header.items, "abgang");
     const creditX = phraseCenter(header.items, "haben") ?? phraseCenter(header.items, "credit") ?? phraseCenter(header.items, "gutschrift") ?? phraseCenter(header.items, "alacak") ?? phraseCenter(header.items, "zugang");
-    const balanceX = phraseCenter(header.items, "guncel bakiye") ?? phraseCenter(header.items, "saldo nach buchung") ?? phraseCenter(header.items, "kontostand") ?? phraseCenter(header.items, "balance") ?? phraseCenter(header.items, "saldo");
+    const balanceX = phraseCenter(header.items, "guncel bakiye") ?? phraseCenter(header.items, "bakiye") ?? phraseCenter(header.items, "saldo nach buchung") ?? phraseCenter(header.items, "kontostand") ?? phraseCenter(header.items, "balance") ?? phraseCenter(header.items, "saldo");
     if (dateX === null || descriptionX === null || (amountX === null && debitX === null && creditX === null)) continue;
     foundTable = true;
 
     const dateLimit = valueDateX !== null ? (dateX + valueDateX) / 2 : (dateX + descriptionX) / 2;
-    const descriptionEnd = Math.min(...[amountX, debitX, creditX].filter((x) => x !== null));
-    const valueCenters = [...new Set([amountX, debitX, creditX, balanceX].filter((x) => x !== null))].sort((a, b) => a - b);
+    const columnCenters = [...new Set([dateX, valueDateX, channelX, descriptionX, amountX, debitX, creditX, balanceX, transactionTypeX].filter((x) => x !== null))].sort((a, b) => a - b);
+    const columnBounds = (center) => {
+      const index = columnCenters.indexOf(center);
+      return [
+        index > 0 ? (columnCenters[index - 1] + center) / 2 : -Infinity,
+        index >= 0 && index < columnCenters.length - 1 ? (center + columnCenters[index + 1]) / 2 : Infinity
+      ];
+    };
     const getColumnText = (line, center) => {
       if (center === null) return "";
-      const index = valueCenters.indexOf(center);
-      const left = index > 0 ? (valueCenters[index - 1] + center) / 2 : (descriptionX + center) / 2;
-      const right = index >= 0 && index < valueCenters.length - 1 ? (center + valueCenters[index + 1]) / 2 : Infinity;
+      const [left, right] = columnBounds(center);
       return line.items.filter((item) => item.x + item.width / 2 >= left && item.x + item.width / 2 < right).map((item) => item.value).join(" ");
     };
 
@@ -763,10 +781,11 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
       }
       if (amount === null || amount === 0) continue;
 
+      const [descriptionLeft, descriptionRight] = columnBounds(descriptionX);
       const title = line.items
-        .filter((item) => item.x > (valueDateX ?? dateX) + 8 && item.x < descriptionEnd)
+        .filter((item) => item.x + item.width / 2 >= descriptionLeft && item.x + item.width / 2 < descriptionRight)
         .map((item) => item.value).join(" ").replace(/\s+/g, " ").trim();
-      if (!title || /(acilis bakiyesi|kapanis bakiyesi|opening balance|closing balance|anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag)/i.test(normalizeImportHeader(title))) continue;
+      if (!title || isBalanceSummaryText(title)) continue;
 
       const type = inferStatementType(amount, amountText, title, columnType);
       transactions.push(createImportedTransaction(title, Math.abs(amount), detectCurrency(amountText, detectCurrency(documentData.text || "", "EUR")), date, type));
@@ -1574,6 +1593,13 @@ function fileToBase64(file) {
 async function analyzeUploadedFile(file) {
   if (!file) return;
   const bar = document.getElementById("docAnalyzingStatus");
+  if (Number(file.size || 0) > MAX_STATEMENT_FILE_BYTES) {
+    const tooLarge = { ok: true, doc_id: crypto.randomUUID(), filename: file.name || "", detected_language: "tr", detected_currency: state.baseCurrency, raw_text: "", transactions: [], warning: importWarning("fileTooLarge") };
+    state.pendingParsedDoc = tooLarge;
+    renderParsedDocPreview(tooLarge);
+    bar.classList.add("hidden");
+    return;
+  }
   bar.classList.remove("hidden");
 
   try {
@@ -1607,7 +1633,7 @@ async function analyzeUploadedFile(file) {
         localParsed = {
           ok: true, doc_id: crypto.randomUUID(), filename: file.name,
           detected_language: "tr", detected_currency: state.baseCurrency,
-          raw_text: "", transactions: [], warning: importWarning("pdf")
+          raw_text: "", transactions: [], warning: importWarning("readError")
         };
       }
     } else if (lowerName.endsWith(".txt") || file.type.startsWith("text/")) {
@@ -1642,6 +1668,10 @@ async function analyzeUploadedFile(file) {
     }
     state.pendingParsedDoc = parsed;
     renderParsedDocPreview(parsed);
+  } catch (_) {
+    const failed = { ok: true, doc_id: crypto.randomUUID(), filename: file.name || "", detected_language: "tr", detected_currency: state.baseCurrency, raw_text: "", transactions: [], warning: importWarning("readError") };
+    state.pendingParsedDoc = failed;
+    renderParsedDocPreview(failed);
   } finally {
     bar.classList.add("hidden");
   }
@@ -1791,19 +1821,20 @@ async function confirmImportCandidates() {
     });
   });
 
-  if (!selectedTxs.length) {
-    showFeedback(selectedCount ? tr.importInvalidAmount : tr.importNothingSelected);
+  if (!selectedCount) {
+    showFeedback(tr.importNothingSelected);
+    return;
+  }
+  if (selectedTxs.length !== selectedCount) {
+    showFeedback(tr.importInvalidAmount);
     return;
   }
 
   if (button) button.disabled = true;
+  const previousYear = state.year;
+  const previousMonth = state.month;
+  const previousTransactions = state.transactions;
   try {
-    const firstDate = selectedTxs[0].date;
-    if (firstDate && firstDate.length >= 7) {
-      state.year = Number(firstDate.slice(0, 4));
-      state.month = Number(firstDate.slice(5, 7));
-    }
-
     if (state.useApi) {
       const response = await fetch("/api/transactions/batch", {
         method: "POST",
@@ -1812,18 +1843,27 @@ async function confirmImportCandidates() {
       });
       if (!response.ok) throw new Error("Transaction import failed");
     } else {
-      state.transactions.unshift(...selectedTxs);
+      state.transactions = [...selectedTxs, ...state.transactions];
       saveLocalStore();
     }
-
-    state.pendingParsedDoc = null;
-    document.getElementById("parsedDocPreview").classList.add("hidden");
-    document.getElementById("pasteReceiptTextarea").value = "";
-    await loadState();
   } catch (error) {
+    state.year = previousYear;
+    state.month = previousMonth;
+    state.transactions = previousTransactions;
     if (button) button.disabled = false;
     showFeedback(tr.importSaveFailed);
+    return;
   }
+
+  const firstDate = selectedTxs[0].date;
+  if (firstDate && firstDate.length >= 7) {
+    state.year = Number(firstDate.slice(0, 4));
+    state.month = Number(firstDate.slice(5, 7));
+  }
+  state.pendingParsedDoc = null;
+  document.getElementById("parsedDocPreview").classList.add("hidden");
+  document.getElementById("pasteReceiptTextarea").value = "";
+  await loadState();
 }
 async function openReceiptModal(docId) {
   const modal = document.getElementById("receiptViewerModal");
