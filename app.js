@@ -476,7 +476,7 @@ function createImportedTransaction(title, amount, currency, date, type) {
 function parseBankStatementCsv(rawText, filename = "") {
   const rows = parseDelimitedRows(rawText);
   const normalized = (row) => row.map(normalizeImportHeader);
-  const isDate = (header) => /(^| )(tarih|date|datum|buchungstag|booking date|transaction date|islem tarihi|valuta|valutadatum)( |$)/.test(header);
+  const isDate = (header) => /(^| )(tarih|date|datum|buchungstag|buchungsdatum|booking date|transaction date|islem tarihi|valuta|valutadatum)( |$)/.test(header);
   const isBalance = (header) => /(bakiye|balance|saldo|available balance|kontostand)/.test(header);
   const isDebit = (header) => /(borc|debit|soll|withdrawal|auszahlung|outgoing)/.test(header);
   const isCredit = (header) => /(alacak|credit|haben|deposit|einzahlung|incoming)/.test(header);
