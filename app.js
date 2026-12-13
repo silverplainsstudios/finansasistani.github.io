@@ -642,7 +642,7 @@ function phraseCenter(items, phrase) {
 function parseBankStatementTextBlocks(rawText, filename = "") {
   const source = String(rawText || "");
   const probe = normalizeImportHeader(`${filename} ${source.slice(0, 2200)}`);
-  if (!/(kontoauszug|account statement|bank statement|ekstre|buchungstag|buchungsdatum|statement)/.test(probe)) return null;
+  if (!/(hesap (ozeti|hareketleri)|kontoauszug|account statement|bank statement|ekstre|buchungstag|buchungsdatum|statement)/.test(probe)) return null;
   const lines = source.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const amountPattern = /(?<![\d.,])[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}(?![\d.,])/g;
   const datePattern = /\b(?:\d{1,2}[./-]\d{1,2}[./-](?:20\d{2}|\d{2})|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})\b/g;
@@ -774,7 +774,8 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
   }
 
   if (!foundTable || !transactions.length) {
-    const textFallback = parseBankStatementTextBlocks(documentData.text || "", filename);
+    const sourceText = documentData.text || "";
+    const textFallback = parseBankStatementTextBlocks(sourceText, filename) || parseStatementPdfText(sourceText, filename);
     if (textFallback) return textFallback;
   }
   const rawText = documentData.text || "";
