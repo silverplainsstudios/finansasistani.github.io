@@ -493,10 +493,10 @@ function createImportedTransaction(title, amount, currency, date, type) {
 function parseBankStatementCsv(rawText, filename = "") {
   const rows = parseDelimitedRows(rawText);
   const normalized = (row) => row.map(normalizeImportHeader);
-  const isDate = (header) => /(^| )(tarih|date|datum|buchungstag|buchungsdatum|booking date|transaction date|islem tarihi|valuta|valutadatum)( |$)/.test(header);
+  const isDate = (header) => /(^| )(tarih|date|datum|buchungstag|buchungsdatum|booking date|transaction date|posting date|value date|settlement date|wertstellung|islem tarihi|valuta|valutadatum)( |$)/.test(header);
   const isBalance = (header) => /(bakiye|balance|saldo|available balance|kontostand)/.test(header);
-  const isDebit = (header) => /(borc|debit|soll|withdrawal|auszahlung|outgoing)/.test(header);
-  const isCredit = (header) => /(alacak|credit|haben|deposit|einzahlung|incoming)/.test(header);
+  const isDebit = (header) => /(borc|debit|soll|belastung|lastschrift|abgang|ausgabe|withdrawal|auszahlung|outgoing|outflow)/.test(header);
+  const isCredit = (header) => /(alacak|credit|haben|deposit|einzahlung|gutschrift|zugang|einnahme|incoming|inflow)/.test(header);
   const isAmount = (header) => !isBalance(header) && /(tutar|betrag|amount|umsatz|transaction value|transfer amount|betrag)/.test(header);
 
   let headerRow = -1, headers = [], dateIndex = -1, amountIndex = -1, descriptionIndex = -1;
@@ -522,7 +522,7 @@ function parseBankStatementCsv(rawText, filename = "") {
 
   const transactions = [];
   for (const row of rows.slice(headerRow + 1)) {
-    const date = parseStatementDate(row[dateIndex]);
+    const date = parseStatementDate(row[dateIndex]) || parseStatementDate(row.join(" "));
     if (!date) continue;
     const title = descriptionIndex >= 0 ? row[descriptionIndex] : "";
     if (/(opening balance|closing balance|balance brought forward|opening saldo|closing saldo|anfangssaldo|schlusssaldo|acilis bakiyesi|kapanis bakiyesi|devir bakiyesi|toplam toplam)/i.test(title)) continue;
