@@ -621,7 +621,7 @@ function phraseCenter(items, phrase) {
 function parseBankStatementTextBlocks(rawText, filename = "") {
   const source = String(rawText || "");
   const probe = normalizeImportHeader(`${filename} ${source.slice(0, 2200)}`);
-  if (!/(kontoauszug|account statement|bank statement|buchungstag|buchungsdatum)/.test(probe)) return null;
+  if (!/(kontoauszug|account statement|bank statement|ekstre|buchungstag|buchungsdatum|statement)/.test(probe)) return null;
   const lines = source.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const amountPattern = /[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}/g;
   const datePattern = /\b(?:\d{1,2}[./-]\d{1,2}[./-](?:20\d{2}|\d{2})|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})\b/g;
@@ -633,10 +633,10 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
   for (const line of lines) {
     const normalized = normalizeImportHeader(line);
     if (!inTransactions) {
-      headerDateSeen = headerDateSeen || /(buchungstag|buchungsdatum)/.test(normalized);
-      headerAmountSeen = headerAmountSeen || /^(betrag|umsatz)/.test(normalized);
-      headerDescriptionSeen = headerDescriptionSeen || /(buchungstext|verwendungszweck)/.test(normalized);
-      if (headerDateSeen && headerAmountSeen && headerDescriptionSeen) {
+      headerDateSeen = headerDateSeen || /(buchungstag|buchungsdatum|datum|date|tarih)/.test(normalized);
+      headerAmountSeen = headerAmountSeen || /^(betrag|umsatz|amount|tutar|islem tutari)/.test(normalized);
+      headerDescriptionSeen = headerDescriptionSeen || /(buchungstext|verwendungszweck|description|details|aciklama)/.test(normalized);
+      if (headerDateSeen && headerAmountSeen) {
         inTransactions = true;
         dates = []; titleParts = [];
       }
@@ -650,6 +650,18 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
     if (foundDates.length) {
       if (titleParts.length) { dates = []; titleParts = []; }
       dates.push(...foundDates);
+      const inlineAmounts = [...line.matchAll(amountPattern)];
+      if (inlineAmounts.length === 1) {
+        const amount = parseLocalizedMoney(inlineAmounts[0][0]);
+        const inlineTitle = line.replace(datePattern, " ").replace(amountPattern, " ").replace(/\s+/g, " ").trim();
+        const title = [...titleParts, inlineTitle].filter(Boolean).join(" ").trim();
+        const normalizedTitle = normalizeImportHeader(title);
+        if (amount !== null && amount !== 0 && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance|kontostand)/.test(normalizedTitle)) {
+          const date = parseStatementDate(dates[0]);
+          if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, amount < 0 ? "expense" : "income"));
+        }
+        dates = []; titleParts = [];
+      }
       continue;
     }
     const amounts = [...line.matchAll(amountPattern)];
