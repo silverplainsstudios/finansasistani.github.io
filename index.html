@@ -529,8 +529,18 @@
   </div>
 
   <script src="i18n.js"></script>
-  <script src="vendor/pdf.min.js"></script>
-  <script src="app.js"></script>
-  <script src="balance.js"></script>
+  <script type="module">
+    import * as pdfjsLib from "./vendor/pdf.min.js";
+    window.pdfjsLib = pdfjsLib;
+    const loadClassicScript = (src) => new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = reject;
+      document.body.appendChild(script);
+    });
+    await loadClassicScript("app.js");
+    await loadClassicScript("balance.js");
+  </script>
 </body>
 </html>
