@@ -558,7 +558,7 @@ function parseStatementPdfText(rawText, filename = "") {
     const amounts = [...rest.matchAll(moneyPattern)];
     if (amounts.length !== 1) continue;
     const amount = parseLocalizedMoney(amounts[0][0]);
-    if (amount === null || amount === 0) continue;
+    if (amount === null) continue;
     const title = rest.replace(amounts[0][0], " ").replace(/[|\t]+/g, " ").replace(/\s+/g, " ").trim();
     if (!title || /(opening balance|closing balance|anfangssaldo|schlusssaldo|acilis bakiyesi|kapanis bakiyesi|bakiye devir)/i.test(title)) continue;
     const type = amount < 0 || /(debit|borc|soll|withdrawal|harcama|odeme|kart harcamasi)/i.test(title) ? "expense" : "income";
@@ -660,7 +660,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
         const inlineTitle = line.replace(datePattern, " ").replace(amountPattern, " ").replace(/\s+/g, " ").trim();
         const title = [...titleParts, inlineTitle].filter(Boolean).join(" ").trim();
         const normalizedTitle = normalizeImportHeader(title);
-        if (amount !== null && amount !== 0 && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance|kontostand)/.test(normalizedTitle)) {
+        if (amount !== null && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance|kontostand)/.test(normalizedTitle)) {
           const date = parseStatementDate(dates[0]);
           if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, amount < 0 ? "expense" : "income"));
         }
@@ -673,7 +673,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
       const amount = parseLocalizedMoney(amounts[0][0]);
       const title = titleParts.join(" ").replace(/\s+/g, " ").trim();
       const normalizedTitle = normalizeImportHeader(title);
-      if (amount !== null && amount !== 0 && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance)/.test(normalizedTitle)) {
+      if (amount !== null && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance)/.test(normalizedTitle)) {
         const date = parseStatementDate(dates[0]);
         if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, amount < 0 ? "expense" : "income"));
       }
@@ -727,7 +727,7 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
       const amounts = [...amountText.matchAll(moneyPattern)];
       if (amounts.length !== 1) continue;
       const amount = parseLocalizedMoney(amounts[0][0]);
-      if (amount === null || amount === 0) continue;
+      if (amount === null) continue;
 
       const title = line.items
         .filter((item) => item.x > (valueDateX ?? dateX) + 8 && item.x < amountLeft)
