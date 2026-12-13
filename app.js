@@ -456,6 +456,23 @@ function inferImportedCategory(title, type) {
   return "other_expense";
 }
 
+function explicitStatementSign(amountText) {
+  const text = String(amountText || "").replace(/\u2212/g, "-").trim();
+  if (/\([^)]*\d[^)]*\)/.test(text) || /(?:^|[\s(])-\s*(?:(?:EUR|USD|TRY|GBP|CHF|€|\$|£)\s*)?\d/i.test(text) || /\d\s*(?:(?:EUR|USD|TRY|GBP|CHF|€|\$|£)\s*)?-(?:\s|$)/i.test(text)) return "expense";
+  if (/(?:^|[\s(])\+\s*(?:(?:EUR|USD|TRY|GBP|CHF|€|\$|£)\s*)?\d/i.test(text)) return "income";
+  return "";
+}
+
+function inferStatementType(amount, amountText, context = "", columnType = "") {
+  const signedType = explicitStatementSign(amountText);
+  if (signedType) return signedType;
+  if (columnType) return columnType;
+  const normalized = normalizeImportHeader(context);
+  if (/(lastschrift|kartenzahlung|kartenbelastung|abbuchung|belastung|auszahlung|gebuehr|entgelt|soll|debit|withdrawal|outgoing|borc|odeme|harcama|gider|expense)/.test(normalized)) return "expense";
+  if (/(gutschrift|einzahlung|einnahme|haben|credit|deposit|incoming|income|alacak|gelir|salary|gehalt)/.test(normalized)) return "income";
+  return Number(amount) < 0 ? "expense" : "income";
+}
+
 function createImportedTransaction(title, amount, currency, date, type) {
   const category = inferImportedCategory(title, type);
   return {
@@ -513,12 +530,12 @@ function parseBankStatementCsv(rawText, filename = "") {
     let amount = null, type = "";
     for (const index of debitIndexes) {
       const value = parseLocalizedMoney(row[index]);
-      if (value !== null && value !== 0) { amount = Math.abs(value); type = "expense"; break; }
+      if (value !== null && value !== 0) { amount = Math.abs(value); type = inferStatementType(value, row[index], title, "expense"); break; }
     }
     if (amount === null) {
       for (const index of creditIndexes) {
         const value = parseLocalizedMoney(row[index]);
-        if (value !== null && value !== 0) { amount = Math.abs(value); type = "income"; break; }
+        if (value !== null && value !== 0) { amount = Math.abs(value); type = inferStatementType(value, row[index], title, "income"); break; }
       }
     }
     if (amount === null && amountIndex >= 0) {
@@ -526,7 +543,7 @@ function parseBankStatementCsv(rawText, filename = "") {
       if (value !== null && value !== 0) {
         amount = Math.abs(value);
         const rowText = row.join(" ").toLowerCase();
-        type = value < 0 || /(debit|borc|soll|withdrawal|harcama|odeme|card payment)/i.test(rowText) ? "expense" : "income";
+        type = inferStatementType(value, row[amountIndex], rowText);
       }
     }
     if (amount === null || !type) continue;
@@ -561,7 +578,7 @@ function parseStatementPdfText(rawText, filename = "") {
     if (amount === null) continue;
     const title = rest.replace(amounts[0][0], " ").replace(/[|\t]+/g, " ").replace(/\s+/g, " ").trim();
     if (!title || /(opening balance|closing balance|anfangssaldo|schlusssaldo|acilis bakiyesi|kapanis bakiyesi|bakiye devir)/i.test(title)) continue;
-    const type = amount < 0 || /(debit|borc|soll|withdrawal|harcama|odeme|kart harcamasi)/i.test(title) ? "expense" : "income";
+    const type = inferStatementType(amount, amounts[0][0], title);
     transactions.push(createImportedTransaction(title, amount, detectCurrency(line, detectCurrency(rawText)), date, type));
   }
 
@@ -638,7 +655,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
     const normalized = normalizeImportHeader(line);
     if (!inTransactions) {
       headerDateSeen = headerDateSeen || /(buchungstag|buchungsdatum|datum|date|tarih)/.test(normalized);
-      headerAmountSeen = headerAmountSeen || /^(betrag|umsatz|amount|tutar|islem tutari)/.test(normalized);
+      headerAmountSeen = headerAmountSeen || /(betrag|umsatz|amount|tutar|islem tutari|debit|credit|soll|haben|belastung|gutschrift|borc|alacak)/.test(normalized);
       headerDescriptionSeen = headerDescriptionSeen || /(buchungstext|verwendungszweck|description|details|aciklama)/.test(normalized);
       if (headerDateSeen && headerAmountSeen) {
         inTransactions = true;
@@ -662,7 +679,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
         const normalizedTitle = normalizeImportHeader(title);
         if (amount !== null && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance|kontostand)/.test(normalizedTitle)) {
           const date = parseStatementDate(dates[0]);
-          if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, amount < 0 ? "expense" : "income"));
+          if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, inferStatementType(amount, inlineAmounts[0][0], title)));
         }
         dates = []; titleParts = [];
       }
@@ -675,7 +692,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
       const normalizedTitle = normalizeImportHeader(title);
       if (amount !== null && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance)/.test(normalizedTitle)) {
         const date = parseStatementDate(dates[0]);
-        if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, amount < 0 ? "expense" : "income"));
+        if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, inferStatementType(amount, amounts[0][0], titleParts.join(" "))));
       }
       dates = []; titleParts = [];
       continue;
@@ -696,69 +713,69 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
   for (const lines of documentData.pages) {
     const header = lines.find((line) => {
       const normalized = normalizeImportHeader(line.text);
-      return /(tarih|buchungstag|buchungsdatum)/.test(normalized) && /(islem tutari|betrag|umsatz)/.test(normalized) && /(aciklama|buchungstext|verwendungszweck)/.test(normalized);
+      const hasDate = /(tarih|buchungstag|buchungsdatum|date)/.test(normalized);
+      const hasDescription = /(aciklama|buchungstext|verwendungszweck|description|payee|merchant)/.test(normalized);
+      const hasAmount = /(islem tutari|betrag|umsatz|amount)/.test(normalized);
+      const hasDebitCredit = /(soll|haben|debit|credit|belastung|gutschrift|borc|alacak|abgang|zugang)/.test(normalized);
+      return hasDate && hasDescription && (hasAmount || hasDebitCredit);
     });
     if (!header) continue;
 
-    const dateX = phraseCenter(header.items, "tarih") ?? phraseCenter(header.items, "buchungstag") ?? phraseCenter(header.items, "buchungsdatum");
+    const dateX = phraseCenter(header.items, "tarih") ?? phraseCenter(header.items, "buchungstag") ?? phraseCenter(header.items, "buchungsdatum") ?? phraseCenter(header.items, "date");
     const valueDateX = phraseCenter(header.items, "valor tarihi") ?? phraseCenter(header.items, "wertstellung") ?? phraseCenter(header.items, "valutadatum");
-    const descriptionX = phraseCenter(header.items, "aciklama") ?? phraseCenter(header.items, "buchungstext") ?? phraseCenter(header.items, "verwendungszweck");
-    const amountX = phraseCenter(header.items, "islem tutari") ?? phraseCenter(header.items, "betrag") ?? phraseCenter(header.items, "umsatz");
-    const balanceX = phraseCenter(header.items, "guncel bakiye") ?? phraseCenter(header.items, "saldo nach buchung") ?? phraseCenter(header.items, "kontostand") ?? phraseCenter(header.items, "saldo");
-    if ([dateX, descriptionX, amountX].some((x) => x === null)) continue;
+    const descriptionX = phraseCenter(header.items, "aciklama") ?? phraseCenter(header.items, "buchungstext") ?? phraseCenter(header.items, "verwendungszweck") ?? phraseCenter(header.items, "description");
+    const amountX = phraseCenter(header.items, "islem tutari") ?? phraseCenter(header.items, "betrag") ?? phraseCenter(header.items, "umsatz") ?? phraseCenter(header.items, "amount");
+    const debitX = phraseCenter(header.items, "soll") ?? phraseCenter(header.items, "debit") ?? phraseCenter(header.items, "belastung") ?? phraseCenter(header.items, "borc") ?? phraseCenter(header.items, "abgang");
+    const creditX = phraseCenter(header.items, "haben") ?? phraseCenter(header.items, "credit") ?? phraseCenter(header.items, "gutschrift") ?? phraseCenter(header.items, "alacak") ?? phraseCenter(header.items, "zugang");
+    const balanceX = phraseCenter(header.items, "guncel bakiye") ?? phraseCenter(header.items, "saldo nach buchung") ?? phraseCenter(header.items, "kontostand") ?? phraseCenter(header.items, "balance") ?? phraseCenter(header.items, "saldo");
+    if (dateX === null || descriptionX === null || (amountX === null && debitX === null && creditX === null)) continue;
     foundTable = true;
 
     const dateLimit = valueDateX !== null ? (dateX + valueDateX) / 2 : (dateX + descriptionX) / 2;
-    const amountLeft = (descriptionX + amountX) / 2;
-    const amountRight = balanceX !== null ? (amountX + balanceX) / 2 : Infinity;
+    const descriptionEnd = Math.min(...[amountX, debitX, creditX].filter((x) => x !== null));
+    const valueCenters = [...new Set([amountX, debitX, creditX, balanceX].filter((x) => x !== null))].sort((a, b) => a - b);
+    const getColumnText = (line, center) => {
+      if (center === null) return "";
+      const index = valueCenters.indexOf(center);
+      const left = index > 0 ? (valueCenters[index - 1] + center) / 2 : (descriptionX + center) / 2;
+      const right = index >= 0 && index < valueCenters.length - 1 ? (center + valueCenters[index + 1]) / 2 : Infinity;
+      return line.items.filter((item) => item.x + item.width / 2 >= left && item.x + item.width / 2 < right).map((item) => item.value).join(" ");
+    };
 
     for (const line of lines) {
-      const dateItem = line.items.find((item) =>
-        item.x < dateLimit && /\b\d{1,2}[./-]\d{1,2}[./-]20\d{2}\b/.test(item.value)
-      );
+      const dateItem = line.items.find((item) => item.x < dateLimit && /\b\d{1,2}[./-]\d{1,2}[./-]20\d{2}\b/.test(item.value));
       if (!dateItem) continue;
       const date = parseStatementDate(dateItem.value);
       if (!date) continue;
 
-      const amountText = line.items
-        .filter((item) => item.x + item.width / 2 >= amountLeft && item.x + item.width / 2 < amountRight)
-        .map((item) => item.value)
-        .join(" ");
-      const amounts = [...amountText.matchAll(moneyPattern)];
-      if (amounts.length !== 1) continue;
-      const amount = parseLocalizedMoney(amounts[0][0]);
+      let amount = null, amountText = "", columnType = "";
+      for (const [center, type] of [[debitX, "expense"], [creditX, "income"]]) {
+        const text = getColumnText(line, center);
+        const match = [...text.matchAll(moneyPattern)];
+        if (match.length !== 1) continue;
+        const value = parseLocalizedMoney(match[0][0]);
+        if (value !== null && value !== 0) { amount = value; amountText = text; columnType = type; break; }
+      }
+      if (amount === null && amountX !== null) {
+        const text = getColumnText(line, amountX);
+        const match = [...text.matchAll(moneyPattern)];
+        if (match.length === 1) { amount = parseLocalizedMoney(match[0][0]); amountText = text; }
+      }
       if (amount === null) continue;
 
       const title = line.items
-        .filter((item) => item.x > (valueDateX ?? dateX) + 8 && item.x < amountLeft)
-        .map((item) => item.value)
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
+        .filter((item) => item.x > (valueDateX ?? dateX) + 8 && item.x < descriptionEnd)
+        .map((item) => item.value).join(" ").replace(/\s+/g, " ").trim();
       if (!title || /(acilis bakiyesi|kapanis bakiyesi|opening balance|closing balance|anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag)/i.test(normalizeImportHeader(title))) continue;
 
-      transactions.push(createImportedTransaction(
-        title,
-        amount,
-        detectCurrency(amountText, "TRY"),
-        date,
-        amount < 0 ? "expense" : "income"
-      ));
+      const type = inferStatementType(amount, amountText, title, columnType);
+      transactions.push(createImportedTransaction(title, Math.abs(amount), detectCurrency(amountText, detectCurrency(documentData.text || "", "EUR")), date, type));
     }
   }
 
   if (!foundTable) return parseBankStatementTextBlocks(documentData.text || "", filename);
   const rawText = documentData.text || "";
-  return {
-    ok: true,
-    doc_id: crypto.randomUUID(),
-    filename,
-    detected_language: detectTextLanguage(rawText),
-    detected_currency: detectCurrency(rawText, "TRY"),
-    raw_text: rawText,
-    transactions,
-    warning: transactions.length ? "" : importWarning("noRows")
-  };
+  return { ok: true, doc_id: crypto.randomUUID(), filename, detected_language: detectTextLanguage(rawText), detected_currency: detectCurrency(rawText, "EUR"), raw_text: rawText, transactions, warning: transactions.length ? "" : importWarning("noRows") };
 }
 
 function parseReceiptTextClientFallback(rawText, filename = "") {
