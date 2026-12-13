@@ -1889,7 +1889,7 @@ function escapeHtml(str) {
 }
 
 /* --- Başlatma ve Olay Dinleyicileri --- */
-document.addEventListener("DOMContentLoaded", () => {
+const initializeApp = () => {
   applyTheme();
   resetForm();
 
@@ -2183,4 +2183,10 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   loadState();
-});
+};
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initializeApp, { once: true });
+} else {
+  initializeApp();
+}
