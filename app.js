@@ -480,7 +480,7 @@ function parseBankStatementCsv(rawText, filename = "") {
   const isBalance = (header) => /(bakiye|balance|saldo|available balance|kontostand)/.test(header);
   const isDebit = (header) => /(borc|debit|soll|withdrawal|auszahlung|outgoing)/.test(header);
   const isCredit = (header) => /(alacak|credit|haben|deposit|einzahlung|incoming)/.test(header);
-  const isAmount = (header) => !isBalance(header) && /(tutar|betrag|amount|umsatz|transaction value|transfer amount)/.test(header);
+  const isAmount = (header) => !isBalance(header) && /(tutar|betrag|amount|umsatz|transaction value|transfer amount|betrag)/.test(header);
 
   let headerRow = -1, headers = [], dateIndex = -1, amountIndex = -1, descriptionIndex = -1;
   let debitIndexes = [], creditIndexes = [];
@@ -493,7 +493,7 @@ function parseBankStatementCsv(rawText, filename = "") {
     if (d >= 0 && (amount >= 0 || debits.length || credits.length)) {
       headerRow = r; headers = candidate; dateIndex = d; amountIndex = amount;
       debitIndexes = debits; creditIndexes = credits;
-      descriptionIndex = candidate.findIndex((h) => /(aciklama|description|details|detail|merchant|payee|alici|gonderen|islem adi|verwendungszweck|empfanger|auftraggeber|islem turu)/.test(h));
+      descriptionIndex = candidate.findIndex((h) => /(aciklama|description|details|detail|merchant|payee|alici|gonderen|islem adi|verwendungszweck|empfanger|auftraggeber|buchungstext|name zahlungsbeteiligter|beguenstigter|zahlungspflichtiger|islem turu)/.test(h));
       break;
     }
   }
@@ -1491,7 +1491,9 @@ async function analyzeUploadedFile(file) {
     let localParsed = null;
 
     if (isCsv) {
-      rawText = await file.text();
+      const csvBytes = await file.arrayBuffer();
+      try { rawText = new TextDecoder("utf-8", { fatal: true }).decode(csvBytes); }
+      catch (_) { rawText = new TextDecoder("windows-1252").decode(csvBytes); }
       localParsed = parseBankStatementCsv(rawText, file.name);
     } else if (isPdf) {
       try {
