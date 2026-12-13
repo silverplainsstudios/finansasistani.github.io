@@ -548,7 +548,7 @@ function parseStatementPdfText(rawText, filename = "") {
   if (!statementLike) return null;
   const lines = String(rawText || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const transactions = [];
-  const moneyPattern = /[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}/g;
+  const moneyPattern = /(?<![\d.,])[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}(?![\d.,])/g;
 
   for (const line of lines) {
     const dateMatch = line.match(/\b(?:20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:20\d{2}|\d{2}))\b/);
@@ -623,7 +623,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
   const probe = normalizeImportHeader(`${filename} ${source.slice(0, 2200)}`);
   if (!/(kontoauszug|account statement|bank statement|ekstre|buchungstag|buchungsdatum|statement)/.test(probe)) return null;
   const lines = source.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const amountPattern = /[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}/g;
+  const amountPattern = /(?<![\d.,])[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}(?![\d.,])/g;
   const datePattern = /\b(?:\d{1,2}[./-]\d{1,2}[./-](?:20\d{2}|\d{2})|20\d{2}[-/.]\d{1,2}[-/.]\d{1,2})\b/g;
   let inTransactions = false;
   let headerDateSeen = false, headerAmountSeen = false, headerDescriptionSeen = false;
@@ -687,7 +687,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
 function parseBankStatementPdfDocument(documentData, filename = "") {
   const transactions = [];
   let foundTable = false;
-  const moneyPattern = /[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}/g;
+  const moneyPattern = /(?<![\d.,])[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}(?![\d.,])/g;
 
   for (const lines of documentData.pages) {
     const header = lines.find((line) => {
@@ -771,7 +771,7 @@ function parseReceiptTextClientFallback(rawText, filename = "") {
   if (mIso) txDate = mIso[0];
   else if (mDot) txDate = `${mDot[3]}-${mDot[2].padStart(2, "0")}-${mDot[1].padStart(2, "0")}`;
 
-  const moneyPattern = /[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}/g;
+  const moneyPattern = /(?<![\d.,])[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}(?![\d.,])/g;
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const labeled = [];
   for (const line of lines) {
