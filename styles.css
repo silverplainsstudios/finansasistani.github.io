@@ -695,3 +695,59 @@ input:focus, select:focus, textarea:focus { border-color: var(--text); }
 }
 .footer-meta { font-weight: 700; color: var(--text-secondary); }
 @media (max-width: 960px) { .guide-grid { grid-template-columns: 1fr; } }
+
+
+/* Compact layout and quick-entry controls */
+.app-shell { padding: 14px 16px 32px; gap: 12px; }
+.topbar { padding: 12px 16px; gap: 10px; }
+.brand { gap: 10px; }
+.brand-icon { width: 42px; height: 42px; }
+.topbar-controls { gap: 7px; }
+.site-nav { gap: 4px; padding: 6px 8px; }
+.nav-tab { padding: 6px 10px; font-size: 0.84rem; }
+.assistant-banner { padding: 12px 16px; gap: 8px; }
+.card { padding: 16px; border-radius: 14px; }
+.hero-grid, .analytics-grid, .workspace-grid { gap: 12px; }
+.hero-value { font-size: 1.95rem; margin: 4px 0 6px; }
+.formula-breakdown { gap: 5px; }
+.formula-row { padding: 3px 0; }
+.sub-metrics-grid { gap: 7px; }
+.workspace-grid { grid-template-columns: minmax(300px, 360px) minmax(0, 1fr); }
+.tx-form { margin-top: 10px; gap: 9px; }
+.form-group { gap: 4px; }
+.form-row-2, .form-row-3 { gap: 7px; }
+.form-actions { flex-direction: row; }
+.form-actions .btn { flex: 1; }
+.guide-grid { gap: 12px; }
+.guide-step { padding: 16px; }
+.guide-step-icon { margin-bottom: 6px; }
+.site-footer { padding: 10px 14px; font-size: 0.78rem; }
+.guide-peek {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 14px; background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: 12px; box-shadow: var(--shadow);
+}
+.guide-peek strong { font-size: 0.9rem; }
+.guide-peek p { margin-top: 2px; font-size: 0.8rem; color: var(--text-secondary); }
+.quick-entry-block { display: flex; flex-direction: column; gap: 6px; }
+.quick-entry-block > strong { color: var(--text-secondary); font-size: 0.78rem; }
+.quick-entry-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.quick-entry-btn {
+  border: 1px solid var(--border); border-radius: 999px; padding: 6px 10px;
+  background: var(--bg-card-alt); color: var(--text-secondary); font-size: 0.78rem;
+  font-weight: 700; cursor: pointer; transition: background .15s, border-color .15s, color .15s;
+}
+.quick-entry-btn:hover, .quick-entry-btn:focus-visible {
+  border-color: var(--indigo); background: var(--bg-subtle); color: var(--text);
+}
+@media (max-width: 1120px) {
+  .workspace-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 680px) {
+  .app-shell { padding: 8px 8px 20px; gap: 9px; }
+  .topbar { padding: 10px; }
+  .guide-peek { align-items: flex-start; flex-direction: column; }
+  .guide-peek .btn { align-self: flex-start; }
+  .form-actions { flex-direction: column; }
+  .card { padding: 13px; }
+}
