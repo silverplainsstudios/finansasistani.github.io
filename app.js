@@ -626,21 +626,21 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
   for (const lines of documentData.pages) {
     const header = lines.find((line) => {
       const normalized = normalizeImportHeader(line.text);
-      return normalized.includes("tarih") && normalized.includes("islem tutari") && normalized.includes("guncel bakiye");
+      return /(tarih|buchungstag|buchungsdatum)/.test(normalized) && /(islem tutari|betrag|umsatz)/.test(normalized) && /(aciklama|buchungstext|verwendungszweck)/.test(normalized);
     });
     if (!header) continue;
 
-    const dateX = phraseCenter(header.items, "tarih");
-    const valueDateX = phraseCenter(header.items, "valor tarihi");
-    const descriptionX = phraseCenter(header.items, "aciklama");
-    const amountX = phraseCenter(header.items, "islem tutari");
-    const balanceX = phraseCenter(header.items, "guncel bakiye");
-    if ([dateX, valueDateX, descriptionX, amountX, balanceX].some((x) => x === null)) continue;
+    const dateX = phraseCenter(header.items, "tarih") ?? phraseCenter(header.items, "buchungstag") ?? phraseCenter(header.items, "buchungsdatum");
+    const valueDateX = phraseCenter(header.items, "valor tarihi") ?? phraseCenter(header.items, "wertstellung") ?? phraseCenter(header.items, "valutadatum");
+    const descriptionX = phraseCenter(header.items, "aciklama") ?? phraseCenter(header.items, "buchungstext") ?? phraseCenter(header.items, "verwendungszweck");
+    const amountX = phraseCenter(header.items, "islem tutari") ?? phraseCenter(header.items, "betrag") ?? phraseCenter(header.items, "umsatz");
+    const balanceX = phraseCenter(header.items, "guncel bakiye") ?? phraseCenter(header.items, "saldo nach buchung") ?? phraseCenter(header.items, "kontostand") ?? phraseCenter(header.items, "saldo");
+    if ([dateX, descriptionX, amountX].some((x) => x === null)) continue;
     foundTable = true;
 
-    const dateLimit = (dateX + valueDateX) / 2;
+    const dateLimit = valueDateX !== null ? (dateX + valueDateX) / 2 : (dateX + descriptionX) / 2;
     const amountLeft = (descriptionX + amountX) / 2;
-    const amountRight = (amountX + balanceX) / 2;
+    const amountRight = balanceX !== null ? (amountX + balanceX) / 2 : Infinity;
 
     for (const line of lines) {
       const dateItem = line.items.find((item) =>
@@ -660,12 +660,12 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
       if (amount === null || amount === 0) continue;
 
       const title = line.items
-        .filter((item) => item.x > valueDateX + 8 && item.x < amountLeft)
+        .filter((item) => item.x > (valueDateX ?? dateX) + 8 && item.x < amountLeft)
         .map((item) => item.value)
         .join(" ")
         .replace(/\s+/g, " ")
         .trim();
-      if (!title || /(acilis bakiyesi|kapanis bakiyesi|opening balance|closing balance)/i.test(normalizeImportHeader(title))) continue;
+      if (!title || /(acilis bakiyesi|kapanis bakiyesi|opening balance|closing balance|anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag)/i.test(normalizeImportHeader(title))) continue;
 
       transactions.push(createImportedTransaction(
         title,
