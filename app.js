@@ -53,7 +53,7 @@ const state = {
   transactions: [],
   documents: [],
   localDocs: {},
-  monthlySavingsGoal: 10000,
+  monthlySavingsGoal: 0,
   analysis: null,
   formType: "expense",
   editingId: "",
@@ -445,8 +445,8 @@ async function loadState() {
   let stored = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEY) || "null");
   if (!stored) {
     stored = {
-      transactions: buildLocalSampleTransactions(),
-      monthlySavingsGoal: 10000,
+      transactions: [],
+      monthlySavingsGoal: 0,
       ratesToTry: state.ratesToTry,
       localDocs: {}
     };
