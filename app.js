@@ -609,7 +609,9 @@ function phraseCenter(items, phrase) {
   const values = items.map((item) => normalizeImportHeader(item.value));
   for (let i = 0; i < items.length; i++) {
     if (values[i].includes(phrase)) return items[i].x + items[i].width / 2;
-    if (i + 1 < items.length && `${values[i]} ${values[i + 1]}`.includes(phrase)) {
+  }
+  for (let i = 0; i + 1 < items.length; i++) {
+    if (`${values[i]} ${values[i + 1]}`.includes(phrase)) {
       return (items[i].x + items[i + 1].x + items[i + 1].width) / 2;
     }
   }
