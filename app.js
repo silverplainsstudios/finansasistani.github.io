@@ -1064,6 +1064,7 @@ function applyStaticTranslations() {
   setTxt("tabPasteTextBtn", tr.tabPasteText);
   setTxt("uiDropzoneTitle", tr.dropzoneTitle);
   setTxt("uiDropzoneHint", tr.dropzoneHint);
+  setTxt("uiPdfImportAdvice", tr.pdfImportAdvice);
   setTxt("selectFileBtn", tr.selectFileBtn);
   setTxt("sampleDeReceiptBtn", tr.sampleDeBtn);
   setTxt("sampleEnReceiptBtn", tr.sampleEnBtn);
