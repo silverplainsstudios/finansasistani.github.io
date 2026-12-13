@@ -13,6 +13,33 @@ const INCOME_CATEGORY_KEYS = [
 
 const CURRENCY_SYMBOLS = { TRY: "₺", EUR: "€", USD: "$" };
 
+const QUICK_ENTRY_PRESETS = {
+  tr: [
+    { label: "💼 Maaş", title: "Maaş", type: "income", category: "salary", recurrence: "fixed", priority: "essential" },
+    { label: "✨ Ek gelir", title: "Ek gelir", type: "income", category: "side_income", recurrence: "variable", priority: "essential" },
+    { label: "🛒 Market", title: "Market", type: "expense", category: "groceries", recurrence: "variable", priority: "essential" },
+    { label: "🏠 Kira", title: "Kira", type: "expense", category: "housing", recurrence: "fixed", priority: "essential" },
+    { label: "🧾 Fatura", title: "Fatura", type: "expense", category: "bills", recurrence: "fixed", priority: "essential" },
+    { label: "☕ Dışarıda", title: "Yemek / kahve", type: "expense", category: "dining", recurrence: "variable", priority: "discretionary" }
+  ],
+  de: [
+    { label: "💼 Gehalt", title: "Gehalt", type: "income", category: "salary", recurrence: "fixed", priority: "essential" },
+    { label: "✨ Zusatzeinkommen", title: "Zusatzeinkommen", type: "income", category: "side_income", recurrence: "variable", priority: "essential" },
+    { label: "🛒 Einkauf", title: "Einkauf", type: "expense", category: "groceries", recurrence: "variable", priority: "essential" },
+    { label: "🏠 Miete", title: "Miete", type: "expense", category: "housing", recurrence: "fixed", priority: "essential" },
+    { label: "🧾 Rechnung", title: "Rechnung", type: "expense", category: "bills", recurrence: "fixed", priority: "essential" },
+    { label: "☕ Auswärts", title: "Essen / Kaffee", type: "expense", category: "dining", recurrence: "variable", priority: "discretionary" }
+  ],
+  en: [
+    { label: "💼 Salary", title: "Salary", type: "income", category: "salary", recurrence: "fixed", priority: "essential" },
+    { label: "✨ Extra income", title: "Extra income", type: "income", category: "side_income", recurrence: "variable", priority: "essential" },
+    { label: "🛒 Groceries", title: "Groceries", type: "expense", category: "groceries", recurrence: "variable", priority: "essential" },
+    { label: "🏠 Rent", title: "Rent", type: "expense", category: "housing", recurrence: "fixed", priority: "essential" },
+    { label: "🧾 Bill", title: "Bill", type: "expense", category: "bills", recurrence: "fixed", priority: "essential" },
+    { label: "☕ Dining", title: "Dining / coffee", type: "expense", category: "dining", recurrence: "variable", priority: "discretionary" }
+  ]
+};
+
 const CHART_PALETTE = [
   "#18181b", "#52525b", "#71717a", "#3f3f46", "#a1a1aa",
   "#27272a", "#8e8e93", "#d4d4d8", "#636366", "#48484a"
@@ -508,6 +535,18 @@ function applyTheme() {
     state.theme === "light" ? tr.themeDark : tr.themeLight;
 }
 
+function renderQuickEntryPresets() {
+  const box = document.getElementById("quickEntryList");
+  if (!box) return;
+  const presets = QUICK_ENTRY_PRESETS[state.lang] || QUICK_ENTRY_PRESETS.tr;
+  box.innerHTML = presets.map((item) =>
+    "<button type=\"button\" class=\"quick-entry-btn\" data-quick-entry" +
+    " data-type=\"" + item.type + "\" data-category=\"" + item.category + "\"" +
+    " data-title=\"" + escapeHtml(item.title) + "\" data-recurrence=\"" + item.recurrence + "\"" +
+    " data-priority=\"" + item.priority + "\">" + item.label + "</button>"
+  ).join("");
+}
+
 function applyStaticTranslations() {
   const tr = t();
   document.documentElement.lang = state.lang;
@@ -536,6 +575,10 @@ function applyStaticTranslations() {
   setTxt("uiNavReceipts", tr.navReceipts);
   setTxt("uiNavTransactions", tr.navTransactions);
   setTxt("uiNavGuide", tr.navGuide);
+  setTxt("uiGuidePeekTitle", tr.guidePeekTitle);
+  setTxt("uiGuidePeekText", tr.guidePeekText);
+  setTxt("uiGuidePeekBtn", tr.guidePeekBtn);
+  setTxt("uiQuickEntryLabel", tr.quickEntryLabel);
   setTxt("uiArchiveTitle", tr.archiveTitle);
   setTxt("uiFooterPrivacy", tr.footerPrivacy);
   setTxt("uiGuideTitle", tr.guideTitle);
@@ -651,6 +694,7 @@ function applyStaticTranslations() {
 
   const prevSelectedCat = document.getElementById("txCategory").value;
   populateCategoryOptions(state.formType, prevSelectedCat);
+  renderQuickEntryPresets();
 }
 
 /* --- Render Fonksiyonları --- */
@@ -1599,6 +1643,18 @@ document.addEventListener("DOMContentLoaded", () => {
   // Manuel Form
   document.getElementById("typeExpenseBtn").addEventListener("click", () => setFormType("expense"));
   document.getElementById("typeIncomeBtn").addEventListener("click", () => setFormType("income"));
+  document.getElementById("quickEntryList").addEventListener("click", (e) => {
+    const button = e.target.closest("[data-quick-entry]");
+    if (!button) return;
+    const type = button.dataset.type;
+    setFormType(type);
+    populateCategoryOptions(type, button.dataset.category);
+    document.getElementById("txTitle").value = button.dataset.title;
+    document.getElementById("txRecurrence").value = button.dataset.recurrence;
+    document.getElementById("txPriority").value = button.dataset.priority;
+    document.getElementById("txStatus").value = "paid";
+    document.getElementById("txAmount").focus();
+  });
   document.getElementById("cancelEditBtn").addEventListener("click", resetForm);
 
   document.getElementById("transactionForm").addEventListener("submit", async (e) => {
