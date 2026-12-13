@@ -428,6 +428,18 @@ async function loadState() {
       const res = await fetch(`/api/bootstrap?year=${state.year}&month=${state.month}&base_currency=${state.baseCurrency}`);
       if (!res.ok) throw new Error("API offline");
       const data = await res.json();
+      const goalZeroMigrationKey = "kisisel_finans_goal_zero_v1";
+      if (!localStorage.getItem(goalZeroMigrationKey)) {
+        data.monthly_savings_goal = 0;
+        try {
+          const goalRes = await fetch("/api/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ monthly_savings_goal: 0 })
+          });
+          if (goalRes.ok) localStorage.setItem(goalZeroMigrationKey, "1");
+        } catch (_) {}
+      }
       state.transactions = data.transactions || [];
       state.documents = data.documents || [];
       state.monthlySavingsGoal = Number(data.monthly_savings_goal || 0);
@@ -450,6 +462,13 @@ async function loadState() {
       ratesToTry: state.ratesToTry,
       localDocs: {}
     };
+  }
+  const goalZeroMigrationKey = "kisisel_finans_goal_zero_v1";
+  if (!localStorage.getItem(goalZeroMigrationKey)) {
+    stored.monthlySavingsGoal = 0;
+    localStorage.setItem(goalZeroMigrationKey, "1");
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(stored));
+  } else if (!localStorage.getItem(LOCAL_STORAGE_KEY)) {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(stored));
   }
   state.transactions = stored.transactions || [];
