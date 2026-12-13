@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Almanca, İngilizce ve Türkçe dekont okuyabilen; TRY, EUR ve USD destekli Kişisel Finans Asistanı Web Uygulaması." />
+  <meta name="theme-color" content="#4338ca" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="manifest" href="manifest.json" />
+  <title>FinansAsistan — Kişisel Finans & Dekont Okuyucu Web Uygulaması</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Üst Başlık: Dil, Para Birimi, Ay, Tema & Araçlar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" id="brandCurrencyIcon" aria-hidden="true">₺</div>
+        <div>
+          <h1 id="uiAppTitle">Kişisel Finans Asistanı</h1>
+          <p class="subtitle" id="uiAppSubtitle">Dekont Okuyucu • Net Harcama Analizi • Kalan Ham Para • Aylık Tahmini Gider</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <!-- Dil Seçici (TR / DE / EN) -->
+        <div class="pill-group" role="group" aria-label="Language">
+          <button type="button" class="pill-btn active" data-lang="tr">🇹🇷 TR</button>
+          <button type="button" class="pill-btn" data-lang="de">🇩🇪 DE</button>
+          <button type="button" class="pill-btn" data-lang="en">🇬🇧 EN</button>
+        </div>
+
+        <!-- Ana Gösterim Para Birimi (TRY / EUR / USD) -->
+        <div class="pill-group" role="group" aria-label="Base Currency">
+          <button type="button" class="pill-btn active" data-curr="TRY">TRY ₺</button>
+          <button type="button" class="pill-btn" data-curr="EUR">EUR €</button>
+          <button type="button" class="pill-btn" data-curr="USD">USD $</button>
+        </div>
+
+        <!-- Ay Seçici -->
+        <div class="month-switcher">
+          <button id="prevMonthBtn" class="icon-btn" title="Previous">‹</button>
+          <span id="currentPeriodLabel" class="period-label">Aralık 2026</span>
+          <button id="nextMonthBtn" class="icon-btn" title="Next">›</button>
+        </div>
+
+        <!-- Kur, Tema ve Aksiyonlar -->
+        <div class="action-menu">
+          <button id="installPwaBtn" class="btn btn-primary btn-sm hidden">📲 Uygulamayı Yükle</button>
+          <button id="toggleRatesBtn" class="btn btn-ghost btn-sm">💱 Kurlar</button>
+          <button id="toggleThemeBtn" class="btn btn-ghost btn-sm">🌙 Koyu Tema</button>
+          <button id="exportCsvBtn" class="btn btn-ghost btn-sm">CSV İndir</button>
+          <button id="resetSampleBtn" class="btn btn-ghost btn-sm">Örnek Veri</button>
+          <button id="clearAllBtn" class="btn btn-danger-ghost btn-sm">Sıfırla</button>
+        </div>
+
+        <span class="storage-badge" id="storageBadge">SQLite Aktif</span>
+      </div>
+    </header>
+
+    <!-- Web Sitesi Sayfa / Görünüm Navigasyonu -->
+    <nav class="site-nav" aria-label="Primary Navigation">
+      <button type="button" class="nav-tab active" data-view="all" id="uiNavAll">🌐 Tüm Panel</button>
+      <button type="button" class="nav-tab" data-view="overview" id="uiNavOverview">📊 Genel Bakış & Tahmin</button>
+      <button type="button" class="nav-tab" data-view="receipts" id="uiNavReceipts">📄 Dekont Okuyucu & Arşiv</button>
+      <button type="button" class="nav-tab" data-view="transactions" id="uiNavTransactions">💳 İşlemler & Kayıt</button>
+      <button type="button" class="nav-tab" data-view="guide" id="uiNavGuide">✨ Nasıl Çalışır?</button>
+    </nav>
+
+    <!-- Döviz Kurları Düzenleme Çubuğu (Açılır/Kapanır) -->
+    <section class="rates-panel hidden" id="ratesPanel">
+      <div class="rates-inner">
+        <strong id="uiRatesTitle">Döviz Kurları (1 Birim = TRY)</strong>
+        <div class="rates-inputs">
+          <label>1 EUR (€) =
+            <input type="number" id="rateEurInput" step="0.01" min="0.01" value="38.50" /> TRY
+          </label>
+          <label>1 USD ($) =
+            <input type="number" id="rateUsdInput" step="0.01" min="0.01" value="35.80" /> TRY
+          </label>
+          <button type="button" id="saveRatesBtn" class="btn btn-primary btn-sm">Kaydet</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Akıllı Asistan Özeti & Orijinal Döviz Şeridi -->
+    <section class="assistant-banner" id="secAssistant">
+      <div class="assistant-top">
+        <div class="assistant-badge" id="uiAssistantBadge">Akıllı Finans Analizi</div>
+        <div class="assistant-content" id="assistantSummaryText">Verileriniz analiz ediliyor...</div>
+      </div>
+      <div class="currency-strip" id="nativeCurrencyStrip">
+        <!-- JS ile doldurulur: TRY / EUR / USD doğal nakit akışı -->
+      </div>
+    </section>
+
+    <!-- YENİ: DEKONT / FATURA / EKSTRE YÜKLEME VE OKUMA MERKEZİ (DE / EN / TR) -->
+    <section class="card doc-upload-card" id="secReceipts">
+      <div class="doc-header">
+        <div>
+          <h2 class="section-heading" id="uiDocSectionTitle">📄 Dekont, Fatura veya Ekstre Yükle (TR / DE / EN)</h2>
+          <p class="muted-sm" id="uiDocSectionSub">
+            Almanca, İngilizce veya Türkçe PDF dekont, fiş fotoğrafı (PNG/JPG) ya da banka ekstresi (CSV) yükleyin; otomatik okunup okunabilir özete dönüştürülsün.
+          </p>
+        </div>
+        <div class="doc-tabs">
+          <button type="button" class="btn btn-sm btn-primary" id="tabUploadFileBtn">Dosya / Dekont Yükle</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="tabPasteTextBtn">Dekont Metni Yapıştır</button>
+        </div>
+      </div>
+
+      <!-- Sekme 1: Dosya Sürükle-Bırak -->
+      <div id="uploadFilePane" class="upload-pane">
+        <div class="dropzone" id="receiptDropzone">
+          <input type="file" id="receiptFileInput" accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,.tiff,.csv,.txt" class="hidden" />
+          <div class="dropzone-icon">📑</div>
+          <h3 id="uiDropzoneTitle">Dekont veya Dökümanı Buraya Sürükleyin ya da Seçin</h3>
+          <p class="muted-sm" id="uiDropzoneHint">
+            Desteklenenler: PDF (Dijital & Taranmış), PNG, JPG, WEBP, HEIC, CSV, TXT • 🇩🇪 Almanca • 🇬🇧 İngilizce • 🇹🇷 Türkçe
+          </p>
+          <div class="dropzone-actions">
+            <button type="button" class="btn btn-primary" id="selectFileBtn">Dosya Seç</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="sampleDeReceiptBtn">🇩🇪 Örnek Almanca Dekont Dene</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="sampleEnReceiptBtn">🇬🇧 Örnek İngilizce Fatura Dene</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sekme 2: Metin Yapıştır -->
+      <div id="pasteTextPane" class="upload-pane hidden">
+        <textarea id="pasteReceiptTextarea" rows="5" placeholder="Banka dekontu, Überweisungsbeleg, fatura veya e-posta makbuz metnini buraya yapıştırın..."></textarea>
+        <div class="paste-actions">
+          <button type="button" class="btn btn-primary" id="analyzePastedTextBtn">Metni Oku ve Analiz Et</button>
+        </div>
+      </div>
+
+      <!-- Yükleme Durumu -->
+      <div id="docAnalyzingStatus" class="analyzing-bar hidden">
+        <span class="spinner"></span>
+        <span id="uiAnalyzingMsg">Döküman okunuyor ve analiz ediliyor...</span>
+      </div>
+
+      <!-- Okunan Dekont Önizleme & Düzenlenebilir Onay Paneli -->
+      <div id="parsedDocPreview" class="parsed-preview hidden">
+        <div class="parsed-preview-header">
+          <div class="parsed-title-group">
+            <h3 id="uiParsedPreviewTitle">Okunan Dekont / Döküman Özeti</h3>
+            <span class="lang-tag" id="detectedLangBadge">🇩🇪 Deutsch</span>
+          </div>
+          <div class="parsed-header-actions">
+            <button type="button" class="btn btn-primary" id="confirmImportTxsBtn">✓ Seçili İşlemleri Hesaba Ekle</button>
+            <button type="button" class="btn btn-ghost" id="closeParsedPreviewBtn">Kapat</button>
+          </div>
+        </div>
+
+        <div class="parsed-split-grid">
+          <!-- Sol: Düzenlenebilir Okunan İşlemler -->
+          <div class="parsed-tx-list" id="parsedCandidatesContainer"></div>
+
+          <!-- Sağ: Okunabilir Ham Metin Kutusu -->
+          <div class="readable-text-box">
+            <div class="readable-box-title" id="uiRawReadableTextTitle">Okunabilir Döküman Metni</div>
+            <pre id="parsedRawTextPre" class="readable-pre"></pre>
+          </div>
+        </div>
+      </div>
+
+      <!-- Yüklenen Dekontlar Arşivi -->
+      <div class="doc-archive-box" id="docArchiveBox">
+        <h3 class="archive-heading" id="uiArchiveTitle">Yüklenen Dekont & Döküman Arşivi</h3>
+        <div class="doc-archive-grid" id="docArchiveList"></div>
+      </div>
+    </section>
+
+    <!-- Ana Özet Kartları -->
+    <section class="hero-grid" id="secOverviewHero">
+      <!-- KART 1: KALAN HAM PARA -->
+      <article class="card hero-card raw-money-card">
+        <div class="card-header-row">
+          <span class="card-tag tag-emerald" id="uiRawTag">NET SERBEST BAKİYE</span>
+          <span class="info-pill" id="remainingDaysPill">--</span>
+        </div>
+        <h2 class="card-title" id="uiRawTitle">Kalan Ham Para</h2>
+        <div class="hero-value" id="rawRemainingValue">₺0,00</div>
+        <p class="hero-caption" id="uiRawCaption"></p>
+
+        <div class="formula-breakdown">
+          <div class="formula-row">
+            <span id="uiFTotalIncome">+ Toplam Aylık Gelir</span>
+            <strong class="text-emerald" id="fTotalIncome">₺0,00</strong>
+          </div>
+          <div class="formula-row">
+            <span id="uiFPaidExpenses">− Ödenen Harcamalar</span>
+            <strong class="text-rose" id="fPaidExpenses">₺0,00</strong>
+          </div>
+          <div class="formula-row">
+            <span id="uiFPendingFixed">− Bekleyen Sabit Ödemeler</span>
+            <strong class="text-amber" id="fPendingFixed">₺0,00</strong>
+          </div>
+          <div class="formula-divider"></div>
+          <div class="formula-row formula-total">
+            <span id="uiFRawRemaining">= Kalan Ham Para</span>
+            <strong id="fRawRemaining">₺0,00</strong>
+          </div>
+        </div>
+
+        <div class="sub-metrics-grid">
+          <div class="sub-metric">
+            <span class="sub-label" id="uiCurrentCashLabel">Mevcut Kasa Bakiyesi</span>
+            <strong class="sub-val" id="currentCashValue">₺0,00</strong>
+          </div>
+          <div class="sub-metric">
+            <span class="sub-label" id="uiDailySafeLimitLabel">Günlük Güvenli Limit</span>
+            <strong class="sub-val text-emerald" id="dailySafeLimitValue">₺0,00 / gün</strong>
+          </div>
+        </div>
+      </article>
+
+      <!-- KART 2: AYLIK TAHMİNİ GİDER -->
+      <article class="card hero-card forecast-card">
+        <div class="card-header-row">
+          <span class="card-tag tag-indigo" id="uiForecastTag">AY SONU PROJEKSİYONU</span>
+          <span class="info-pill" id="momChangePill">--</span>
+        </div>
+        <h2 class="card-title" id="uiForecastTitle">Aylık Tahmini Gider</h2>
+        <div class="hero-value" id="estimatedMonthlyExpenseValue">₺0,00</div>
+        <p class="hero-caption" id="forecastMethodCaption"></p>
+
+        <div class="formula-breakdown">
+          <div class="formula-row">
+            <span id="uiFFixedTotal">Sabit Aylık Giderler (Kesin)</span>
+            <strong id="fFixedTotal">₺0,00</strong>
+          </div>
+          <div class="formula-row">
+            <span id="uiFVariablePaid">Şu Ana Kadar Değişken Gider</span>
+            <strong id="fVariablePaid">₺0,00</strong>
+          </div>
+          <div class="formula-row">
+            <span id="uiFProjectedVariable">Ay Sonu Tahmini Değişken Gider</span>
+            <strong class="text-indigo" id="fProjectedVariable">₺0,00</strong>
+          </div>
+          <div class="formula-divider"></div>
+          <div class="formula-row formula-total">
+            <span id="uiFEstimatedEndRemaining">Ay Sonu Tahmini Kalan Net Para</span>
+            <strong id="fEstimatedEndRemaining">₺0,00</strong>
+          </div>
+        </div>
+
+        <div class="sub-metrics-grid">
+          <div class="sub-metric">
+            <span class="sub-label" id="uiDailyBurnRateLabel">Günlük Değişken Hız</span>
+            <strong class="sub-val" id="dailyBurnRateValue">₺0,00 / gün</strong>
+          </div>
+          <div class="sub-metric">
+            <span class="sub-label" id="uiEstSavingsRateLabel">Tahmini Tasarruf Oranı</span>
+            <strong class="sub-val" id="estimatedSavingsRateValue">%0</strong>
+          </div>
+        </div>
+      </article>
+
+      <!-- KART 3: HARCAMA YAPISI & HEDEF -->
+      <article class="card structure-card">
+        <div class="card-header-row">
+          <span class="card-tag tag-slate" id="uiStructureTag">BÜTÇE DENGESİ & TASARRUF</span>
+        </div>
+        <h2 class="card-title" id="uiStructureTitle">Harcama Kalitesi & Hedef</h2>
+
+        <div class="progress-block">
+          <div class="progress-header">
+            <span id="uiCommittedRatioTitle">Gelirin Gidere Dönüşüm Oranı</span>
+            <strong id="committedRatioLabel">%0</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill fill-indigo" id="committedRatioBar" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="progress-block">
+          <div class="progress-header">
+            <span id="uiPrioritySplitTitle">Zorunlu İhtiyaç vs İsteğe Bağlı (Keyfi)</span>
+            <strong id="prioritySplitLabel">%0 / %0</strong>
+          </div>
+          <div class="stacked-bar">
+            <div class="stacked-seg seg-essential" id="essentialBar" style="width: 50%"></div>
+            <div class="stacked-seg seg-discretionary" id="discretionaryBar" style="width: 50%"></div>
+          </div>
+          <div class="legend-inline">
+            <span><i class="dot dot-essential"></i> <span id="uiEssentialShort">Zorunlu</span>: <strong id="essentialAmtLabel">₺0</strong></span>
+            <span><i class="dot dot-discretionary"></i> <span id="uiDiscretionaryShort">Keyfi</span>: <strong id="discretionaryAmtLabel">₺0</strong></span>
+          </div>
+        </div>
+
+        <div class="progress-block">
+          <div class="progress-header">
+            <span id="uiRecurrenceSplitTitle">Sabit Taahhütler vs Değişken Harcama</span>
+            <strong id="recurrenceSplitLabel">%0 / %0</strong>
+          </div>
+          <div class="stacked-bar">
+            <div class="stacked-seg seg-fixed" id="fixedBar" style="width: 50%"></div>
+            <div class="stacked-seg seg-variable" id="variableBar" style="width: 50%"></div>
+          </div>
+          <div class="legend-inline">
+            <span><i class="dot dot-fixed"></i> <span id="uiFixedShort">Sabit</span>: <strong id="fixedAmtLabel">₺0</strong></span>
+            <span><i class="dot dot-variable"></i> <span id="uiVariableShort">Değişken</span>: <strong id="variableAmtLabel">₺0</strong></span>
+          </div>
+        </div>
+
+        <div class="goal-box">
+          <div class="goal-input-row">
+            <label for="savingsGoalInput"><span id="uiSavingsGoalLabel">Aylık Tasarruf Hedefi</span> (<span id="goalCurrSymbol">₺</span>)</label>
+            <div class="goal-controls">
+              <input type="number" id="savingsGoalInput" min="0" step="100" value="10000" />
+              <button id="saveGoalBtn" class="btn btn-primary btn-sm">Kaydet</button>
+            </div>
+          </div>
+          <div class="goal-status" id="goalStatusText"></div>
+        </div>
+
+        <div class="simulator-box">
+          <div class="sim-header">
+            <span id="uiSimTitle">Değişken Harcama Tasarruf Simülatörü</span>
+            <strong id="simCutBadge">%0 Kısıntı</strong>
+          </div>
+          <input type="range" id="simSlider" min="0" max="50" step="5" value="0" />
+          <p class="sim-result" id="simResultText"></p>
+        </div>
+      </article>
+    </section>
+
+    <!-- Orta Analiz Bölümü: Kategori Dağılımı & Günlük Trend -->
+    <section class="analytics-grid" id="secOverviewCharts">
+      <article class="card">
+        <div class="section-title-row">
+          <div>
+            <h3 id="uiCatSectionTitle">Kategori Bazlı Net Harcama Analizi</h3>
+            <p class="muted-sm" id="uiCatSectionSub">Harcamalarınızın kategorilere, toplam gidere ve gelire oranı</p>
+          </div>
+        </div>
+
+        <div class="category-layout">
+          <div class="donut-wrap">
+            <svg id="categoryDonutSvg" viewBox="0 0 220 220" class="donut-svg"></svg>
+            <div class="donut-center">
+              <span class="donut-center-label" id="uiDonutTotalLabel">Toplam Gider</span>
+              <strong class="donut-center-val" id="donutTotalVal">₺0</strong>
+            </div>
+          </div>
+          <div class="category-list" id="categoryListContainer"></div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="section-title-row">
+          <div>
+            <h3 id="uiDailySectionTitle">Günlük Harcama Akışı</h3>
+            <p class="muted-sm" id="uiDailySectionSub">Ay içindeki günlük harcama yoğunluğu ve güvenli limit çizgisi</p>
+          </div>
+        </div>
+        <div class="bar-chart-container" id="dailyChartContainer"></div>
+      </article>
+    </section>
+
+    <!-- Alt Bölüm: Manuel İşlem Ekle & İşlem Tablosu -->
+    <section class="workspace-grid" id="secTransactions">
+      <article class="card form-card">
+        <h3 id="formHeading">Manuel Gelir / Gider Ekle</h3>
+        <p class="muted-sm" id="uiFormSub">Farklı para birimlerinde (TRY, EUR, USD) gelir veya gider ekleyebilirsiniz.</p>
+
+        <form id="transactionForm" class="tx-form">
+          <input type="hidden" id="txIdInput" value="" />
+
+          <div class="segmented-control">
+            <button type="button" class="seg-btn active-expense" id="typeExpenseBtn">Gider (−)</button>
+            <button type="button" class="seg-btn" id="typeIncomeBtn">Gelir (+)</button>
+          </div>
+
+          <div class="form-group">
+            <label for="txTitle" id="uiLblTitle">Açıklama / Kurum Adı</label>
+            <input type="text" id="txTitle" placeholder="Örn: REWE Market, Ev Kirası..." required />
+          </div>
+
+          <div class="form-row-3">
+            <div class="form-group">
+              <label for="txAmount" id="uiLblAmount">Tutar</label>
+              <input type="number" id="txAmount" min="0.01" step="0.01" placeholder="0.00" required />
+            </div>
+            <div class="form-group">
+              <label for="txCurrency" id="uiLblCurrency">Birim</label>
+              <select id="txCurrency">
+                <option value="TRY">TRY (₺)</option>
+                <option value="EUR">EUR (€)</option>
+                <option value="USD">USD ($)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="txDate" id="uiLblDate">Tarih</label>
+              <input type="date" id="txDate" required />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="txCategory" id="uiLblCategory">Kategori</label>
+            <select id="txCategory"></select>
+          </div>
+
+          <div id="expenseMetaFields">
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="txRecurrence" id="uiLblRecurrence">Tekrar Yapısı</label>
+                <select id="txRecurrence">
+                  <option value="variable" id="uiOptVariable">Değişken (Günlük / Tek Sefer)</option>
+                  <option value="fixed" id="uiOptFixed">Sabit (Her Ay Düzenli)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="txPriority" id="uiLblPriority">Harcama Önceliği</label>
+                <select id="txPriority">
+                  <option value="essential" id="uiOptEssential">Zorunlu İhtiyaç</option>
+                  <option value="discretionary" id="uiOptDiscretionary">İsteğe Bağlı (Keyfi)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="txStatus" id="uiLblStatus">Ödeme Durumu</label>
+            <select id="txStatus">
+              <option value="paid" id="uiOptPaid">Gerçekleşti / Ödendi</option>
+              <option value="pending" id="uiOptPending">Bekliyor (Ay İçinde Ödenecek)</option>
+            </select>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-block" id="submitTxBtn">Kaydet ve Analizi Güncelle</button>
+            <button type="button" class="btn btn-ghost btn-block hidden" id="cancelEditBtn">Düzenlemeyi İptal Et</button>
+          </div>
+        </form>
+      </article>
+
+      <article class="card table-card">
+        <div class="table-header-bar">
+          <div>
+            <h3 id="uiTableHeading">Dönem İşlemleri</h3>
+            <p class="muted-sm" id="txCountLabel">0 kayıt listeleniyor</p>
+          </div>
+
+          <div class="filter-controls">
+            <input type="search" id="searchFilter" placeholder="İşlem veya kategori ara..." />
+            <select id="typeFilter">
+              <option value="all" id="uiFilterAll">Tümü (Gelir + Gider)</option>
+              <option value="expense" id="uiFilterExpense">Sadece Giderler</option>
+              <option value="income" id="uiFilterIncome">Sadece Gelirler</option>
+              <option value="pending" id="uiFilterPending">Bekleyen Ödemeler</option>
+              <option value="fixed" id="uiFilterFixed">Sabit Giderler</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table class="tx-table">
+            <thead>
+              <tr>
+                <th id="uiThDate">Tarih</th>
+                <th id="uiThDesc">Açıklama & Kategori</th>
+                <th id="uiThStruct">Yapı / Öncelik</th>
+                <th id="uiThStatus">Durum</th>
+                <th class="text-right" id="uiThAmount">Tutar</th>
+                <th class="text-right" id="uiThActions">İşlem</th>
+              </tr>
+            </thead>
+            <tbody id="txTableBody"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- Nasıl Çalışır / Özellikler Rehberi Bölümü -->
+    <section class="card guide-section hidden" id="secGuide">
+      <h2 class="section-heading" id="uiGuideTitle">FinansAsistan Web Uygulaması Nasıl Çalışır?</h2>
+      <div class="guide-grid">
+        <div class="guide-step">
+          <div class="guide-step-icon">📄</div>
+          <h3 id="uiGuideStep1Title">1. Çok Dilli Dekont & Fatura Okuma (DE / EN / TR)</h3>
+          <p id="uiGuideStep1Desc"></p>
+        </div>
+        <div class="guide-step">
+          <div class="guide-step-icon">💰</div>
+          <h3 id="uiGuideStep2Title">2. Net Kalan Ham Para Hesabı</h3>
+          <p id="uiGuideStep2Desc"></p>
+        </div>
+        <div class="guide-step">
+          <div class="guide-step-icon">📈</div>
+          <h3 id="uiGuideStep3Title">3. Aylık Tahmini Gider & Çoklu Döviz (TRY / EUR / USD)</h3>
+          <p id="uiGuideStep3Desc"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Web Sitesi Alt Bilgi (Footer) -->
+    <footer class="site-footer">
+      <span id="uiFooterPrivacy">🔒 Verileriniz kendi cihazınızda/sunucunuzda güvenle saklanır. Harici bulut servislerine gönderilmez.</span>
+      <span class="footer-meta">FinansAsistan Web App • TR / DE / EN • TRY / EUR / USD</span>
+    </footer>
+  </div>
+
+  <!-- Dekont Okuyucu Görüntüleme Modalı -->
+  <div id="receiptViewerModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="uiModalReceiptTitle">Yüklenen Dekont & Okunabilir Metin</h3>
+        <button type="button" class="icon-btn" id="closeReceiptModalBtn">✕</button>
+      </div>
+      <div class="modal-body" id="receiptModalBody"></div>
+    </div>
+  </div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+  <script src="balance.js"></script>
+</body>
+</html>
