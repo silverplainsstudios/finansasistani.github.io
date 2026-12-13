@@ -575,7 +575,7 @@ function parseStatementPdfText(rawText, filename = "") {
     const amounts = [...rest.matchAll(moneyPattern)];
     if (amounts.length !== 1) continue;
     const amount = parseLocalizedMoney(amounts[0][0]);
-    if (amount === null) continue;
+    if (amount === null || amount === 0) continue;
     const title = rest.replace(amounts[0][0], " ").replace(/[|\t]+/g, " ").replace(/\s+/g, " ").trim();
     if (!title || /(opening balance|closing balance|anfangssaldo|schlusssaldo|acilis bakiyesi|kapanis bakiyesi|bakiye devir)/i.test(title)) continue;
     const type = inferStatementType(amount, amounts[0][0], title);
@@ -677,7 +677,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
         const inlineTitle = line.replace(datePattern, " ").replace(amountPattern, " ").replace(/\s+/g, " ").trim();
         const title = [...titleParts, inlineTitle].filter(Boolean).join(" ").trim();
         const normalizedTitle = normalizeImportHeader(title);
-        if (amount !== null && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance|kontostand)/.test(normalizedTitle)) {
+        if (amount !== null && amount !== 0 && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance|kontostand)/.test(normalizedTitle)) {
           const date = parseStatementDate(dates[0]);
           if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, inferStatementType(amount, inlineAmounts[0][0], title)));
         }
@@ -690,7 +690,7 @@ function parseBankStatementTextBlocks(rawText, filename = "") {
       const amount = parseLocalizedMoney(amounts[0][0]);
       const title = titleParts.join(" ").replace(/\s+/g, " ").trim();
       const normalizedTitle = normalizeImportHeader(title);
-      if (amount !== null && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance)/.test(normalizedTitle)) {
+      if (amount !== null && amount !== 0 && !/(anfangssaldo|eroeffnungssaldo|schlusssaldo|saldovortrag|saldo vortrag|opening balance|closing balance)/.test(normalizedTitle)) {
         const date = parseStatementDate(dates[0]);
         if (date) transactions.push(createImportedTransaction(title || "Banka işlemi", Math.abs(amount), detectCurrency(`${filename} ${line} ${source.slice(0, 2200)}`, "EUR"), date, inferStatementType(amount, amounts[0][0], titleParts.join(" "))));
       }
@@ -761,7 +761,7 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
         const match = [...text.matchAll(moneyPattern)];
         if (match.length === 1) { amount = parseLocalizedMoney(match[0][0]); amountText = text; }
       }
-      if (amount === null) continue;
+      if (amount === null || amount === 0) continue;
 
       const title = line.items
         .filter((item) => item.x > (valueDateX ?? dateX) + 8 && item.x < descriptionEnd)
@@ -773,7 +773,10 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
     }
   }
 
-  if (!foundTable) return parseBankStatementTextBlocks(documentData.text || "", filename);
+  if (!foundTable || !transactions.length) {
+    const textFallback = parseBankStatementTextBlocks(documentData.text || "", filename);
+    if (textFallback) return textFallback;
+  }
   const rawText = documentData.text || "";
   return { ok: true, doc_id: crypto.randomUUID(), filename, detected_language: detectTextLanguage(rawText), detected_currency: detectCurrency(rawText, "EUR"), raw_text: rawText, transactions, warning: transactions.length ? "" : importWarning("noRows") };
 }
@@ -1074,6 +1077,7 @@ function applyStaticTranslations() {
   setTxt("uiParsedPreviewTitle", tr.parsedPreviewTitle);
   setTxt("uiRawReadableTextTitle", tr.rawReadableTextTitle);
   setTxt("confirmImportTxsBtn", tr.confirmImportBtn);
+  setTxt("importFeedback", "");
   setTxt("closeParsedPreviewBtn", tr.cancelImportBtn);
   setTxt("uiModalReceiptTitle", tr.modalReceiptTitle);
 
@@ -1680,6 +1684,8 @@ function renderParsedDocPreview(parsed) {
   const langBadge = document.getElementById("detectedLangBadge");
 
   box.classList.remove("hidden");
+  const feedback = document.getElementById("importFeedback");
+  if (feedback) { feedback.textContent = ""; feedback.classList.add("hidden"); }
 
   const langNames = {
     de: "🇩🇪 Deutsch (Almanca)",
@@ -1749,14 +1755,25 @@ function renderParsedDocPreview(parsed) {
 async function confirmImportCandidates() {
   if (!state.pendingParsedDoc) return;
   const docId = state.pendingParsedDoc.doc_id || "";
+  const feedback = document.getElementById("importFeedback");
+  const button = document.getElementById("confirmImportTxsBtn");
+  const tr = t();
+  const showFeedback = (message) => {
+    if (!feedback) return;
+    feedback.textContent = message;
+    feedback.classList.remove("hidden");
+  };
+  if (feedback) { feedback.textContent = ""; feedback.classList.add("hidden"); }
+  let selectedCount = 0;
   const cards = document.querySelectorAll("#parsedCandidatesContainer .candidate-card");
   const selectedTxs = [];
 
   cards.forEach((card) => {
     if (!card.querySelector(".cand-check").checked) return;
+    selectedCount++;
     const title = card.querySelector(".cand-title").value.trim() || "Receipt";
-    const amount = Math.abs(parseFloat(card.querySelector(".cand-amount").value || "0"));
-    if (amount <= 0) return;
+    const amount = Math.abs(Number(card.querySelector(".cand-amount").value || "0"));
+    if (!Number.isFinite(amount) || amount <= 0) return;
     selectedTxs.push({
       id: crypto.randomUUID(),
       title,
@@ -1773,32 +1790,40 @@ async function confirmImportCandidates() {
     });
   });
 
-  if (!selectedTxs.length) return;
-
-  // İçe aktarılan ilk işlemin ayına otomatik geç ki kullanıcı hemen tabloda görsün
-  const firstDate = selectedTxs[0].date;
-  if (firstDate && firstDate.length >= 7) {
-    state.year = Number(firstDate.slice(0, 4));
-    state.month = Number(firstDate.slice(5, 7));
+  if (!selectedTxs.length) {
+    showFeedback(selectedCount ? tr.importInvalidAmount : tr.importNothingSelected);
+    return;
   }
 
-  if (state.useApi) {
-    await fetch("/api/transactions/batch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ doc_id: docId, transactions: selectedTxs })
-    });
-  } else {
-    state.transactions.unshift(...selectedTxs);
-    saveLocalStore();
-  }
+  if (button) button.disabled = true;
+  try {
+    const firstDate = selectedTxs[0].date;
+    if (firstDate && firstDate.length >= 7) {
+      state.year = Number(firstDate.slice(0, 4));
+      state.month = Number(firstDate.slice(5, 7));
+    }
 
-  state.pendingParsedDoc = null;
-  document.getElementById("parsedDocPreview").classList.add("hidden");
-  document.getElementById("pasteReceiptTextarea").value = "";
-  await loadState();
+    if (state.useApi) {
+      const response = await fetch("/api/transactions/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ doc_id: docId, transactions: selectedTxs })
+      });
+      if (!response.ok) throw new Error("Transaction import failed");
+    } else {
+      state.transactions.unshift(...selectedTxs);
+      saveLocalStore();
+    }
+
+    state.pendingParsedDoc = null;
+    document.getElementById("parsedDocPreview").classList.add("hidden");
+    document.getElementById("pasteReceiptTextarea").value = "";
+    await loadState();
+  } catch (error) {
+    if (button) button.disabled = false;
+    showFeedback(tr.importSaveFailed);
+  }
 }
-
 async function openReceiptModal(docId) {
   const modal = document.getElementById("receiptViewerModal");
   const body = document.getElementById("receiptModalBody");
