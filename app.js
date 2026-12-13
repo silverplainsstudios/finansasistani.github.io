@@ -574,7 +574,7 @@ function parseStatementPdfText(rawText, filename = "") {
   };
 }
 
-async function extractPdfTextFromFile(file) {
+async function extractPdfDocumentFromFile(file) {
   if (!window.pdfjsLib) throw new Error("PDF.js unavailable");
   window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdf.worker.min.js", document.baseURI).toString();
   const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
@@ -582,20 +582,111 @@ async function extractPdfTextFromFile(file) {
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
     const page = await pdf.getPage(pageNumber);
     const content = await page.getTextContent();
-    const lines = new Map();
+    const groups = new Map();
     for (const item of content.items) {
       const value = String(item.str || "").trim();
       if (!value) continue;
       const y = Math.round(Number(item.transform?.[5] || 0) / 2) * 2;
-      if (!lines.has(y)) lines.set(y, []);
-      lines.get(y).push({ x: Number(item.transform?.[4] || 0), value });
+      if (!groups.has(y)) groups.set(y, []);
+      groups.get(y).push({
+        x: Number(item.transform?.[4] || 0),
+        width: Number(item.width || 0),
+        value
+      });
     }
-    pages.push([...lines.entries()]
+    const lines = [...groups.entries()]
       .sort((a, b) => b[0] - a[0])
-      .map(([, items]) => items.sort((a, b) => a.x - b.x).map((item) => item.value).join("  "))
-      .join("\n"));
+      .map(([y, items]) => {
+        items.sort((a, b) => a.x - b.x);
+        return { y, items, text: items.map((item) => item.value).join("  ") };
+      });
+    pages.push(lines);
   }
-  return pages.join("\n").trim();
+  return { pages, text: pages.flatMap((page) => page.map((line) => line.text)).join("\n").trim() };
+}
+
+function phraseCenter(items, phrase) {
+  const values = items.map((item) => normalizeImportHeader(item.value));
+  for (let i = 0; i < items.length; i++) {
+    if (values[i].includes(phrase)) return items[i].x + items[i].width / 2;
+    if (i + 1 < items.length && `${values[i]} ${values[i + 1]}`.includes(phrase)) {
+      return (items[i].x + items[i + 1].x + items[i + 1].width) / 2;
+    }
+  }
+  return null;
+}
+
+function parseBankStatementPdfDocument(documentData, filename = "") {
+  const transactions = [];
+  let foundTable = false;
+  const moneyPattern = /[-+]?(?:\\d{1,3}(?:[ .\\u00a0,]\\d{3})+|\\d+)[,.]\\d{2}/g;
+
+  for (const lines of documentData.pages) {
+    const header = lines.find((line) => {
+      const normalized = normalizeImportHeader(line.text);
+      return normalized.includes("tarih") && normalized.includes("islem tutari") && normalized.includes("guncel bakiye");
+    });
+    if (!header) continue;
+
+    const dateX = phraseCenter(header.items, "tarih");
+    const valueDateX = phraseCenter(header.items, "valor tarihi");
+    const descriptionX = phraseCenter(header.items, "aciklama");
+    const amountX = phraseCenter(header.items, "islem tutari");
+    const balanceX = phraseCenter(header.items, "guncel bakiye");
+    if ([dateX, valueDateX, descriptionX, amountX, balanceX].some((x) => x === null)) continue;
+    foundTable = true;
+
+    const dateLimit = (dateX + valueDateX) / 2;
+    const amountLeft = (descriptionX + amountX) / 2;
+    const amountRight = (amountX + balanceX) / 2;
+
+    for (const line of lines) {
+      const dateItem = line.items.find((item) =>
+        item.x < dateLimit && /\\b\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2}\\b/.test(item.value)
+      );
+      if (!dateItem) continue;
+      const date = parseStatementDate(dateItem.value);
+      if (!date) continue;
+
+      const amountText = line.items
+        .filter((item) => item.x + item.width / 2 >= amountLeft && item.x + item.width / 2 < amountRight)
+        .map((item) => item.value)
+        .join(" ");
+      const amounts = [...amountText.matchAll(moneyPattern)];
+      if (amounts.length !== 1) continue;
+      const amount = parseLocalizedMoney(amounts[0][0]);
+      if (amount === null || amount === 0) continue;
+
+      const title = line.items
+        .filter((item) => item.x > valueDateX + 8 && item.x < amountLeft)
+        .map((item) => item.value)
+        .join(" ")
+        .replace(/\\s+/g, " ")
+        .trim();
+      if (!title || /(acilis bakiyesi|kapanis bakiyesi|opening balance|closing balance)/i.test(normalizeImportHeader(title))) continue;
+
+      transactions.push(createImportedTransaction(
+        title,
+        amount,
+        detectCurrency(amountText, "TRY"),
+        date,
+        amount < 0 ? "expense" : "income"
+      ));
+    }
+  }
+
+  if (!foundTable) return null;
+  const rawText = documentData.text || "";
+  return {
+    ok: true,
+    doc_id: crypto.randomUUID(),
+    filename,
+    detected_language: detectTextLanguage(rawText),
+    detected_currency: detectCurrency(rawText, "TRY"),
+    raw_text: rawText,
+    transactions,
+    warning: transactions.length ? "" : importWarning("noRows")
+  };
 }
 
 function parseReceiptTextClientFallback(rawText, filename = "") {
@@ -1402,17 +1493,19 @@ async function analyzeUploadedFile(file) {
       localParsed = parseBankStatementCsv(rawText, file.name);
     } else if (isPdf) {
       try {
-        rawText = await extractPdfTextFromFile(file);
-        if (rawText) {
-          localParsed = parseReceiptTextClientFallback(rawText, file.name);
-          if (!localParsed.transactions.length && !localParsed.warning) localParsed.warning = importWarning("noRows");
-        } else {
-          localParsed = {
-            ok: true, doc_id: crypto.randomUUID(), filename: file.name,
-            detected_language: "tr", detected_currency: state.baseCurrency,
-            raw_text: "", transactions: [], warning: importWarning("pdf")
-          };
+        const pdfDocument = await extractPdfDocumentFromFile(file);
+        rawText = pdfDocument.text;
+        localParsed = parseBankStatementPdfDocument(pdfDocument, file.name);
+        if (!localParsed) {
+          localParsed = rawText
+            ? parseReceiptTextClientFallback(rawText, file.name)
+            : {
+                ok: true, doc_id: crypto.randomUUID(), filename: file.name,
+                detected_language: "tr", detected_currency: state.baseCurrency,
+                raw_text: "", transactions: [], warning: importWarning("pdf")
+              };
         }
+        if (!localParsed.transactions.length && !localParsed.warning) localParsed.warning = importWarning("noRows");
       } catch (_) {
         localParsed = {
           ok: true, doc_id: crypto.randomUUID(), filename: file.name,
