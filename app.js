@@ -1395,7 +1395,6 @@ async function analyzeUploadedFile(file) {
     const isPdf = lowerName.endsWith(".pdf") || file.type === "application/pdf";
     let rawText = "";
     let localParsed = null;
-    let serverParsed = null;
 
     if (isCsv) {
       rawText = await file.text();
@@ -1431,33 +1430,11 @@ async function analyzeUploadedFile(file) {
       };
     }
 
-    if (state.useApi && (!localParsed || !localParsed.transactions.length)) {
-      try {
-        const contentBase64 = await fileToBase64(file);
-        const res = await fetch("/api/documents/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            filename: file.name,
-            mime_type: file.type || "application/octet-stream",
-            content_base64: contentBase64,
-            default_currency: state.baseCurrency
-          })
-        });
-        if (res.ok) {
-          const candidate = await res.json();
-          if (candidate && Array.isArray(candidate.transactions) && candidate.transactions.length) serverParsed = candidate;
-        }
-      } catch (_) {}
-    }
-
-    const parsed = localParsed && localParsed.transactions.length
-      ? { ...localParsed, doc_id: serverParsed?.doc_id || localParsed.doc_id }
-      : (serverParsed || localParsed || {
-          ok: true, doc_id: crypto.randomUUID(), filename: file.name,
-          detected_language: "tr", detected_currency: state.baseCurrency,
-          raw_text: rawText, transactions: [], warning: importWarning("noRows")
-        });
+    const parsed = localParsed || {
+      ok: true, doc_id: crypto.randomUUID(), filename: file.name,
+      detected_language: "tr", detected_currency: state.baseCurrency,
+      raw_text: rawText, transactions: [], warning: importWarning("noRows")
+    };
 
     if (!parsed.transactions.length && !parsed.warning) parsed.warning = importWarning("noRows");
 
