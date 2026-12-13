@@ -619,7 +619,7 @@ function phraseCenter(items, phrase) {
 function parseBankStatementPdfDocument(documentData, filename = "") {
   const transactions = [];
   let foundTable = false;
-  const moneyPattern = /[-+]?(?:\\d{1,3}(?:[ .\\u00a0,]\\d{3})+|\\d+)[,.]\\d{2}/g;
+  const moneyPattern = /[-+]?(?:\d{1,3}(?:[ .\u00a0,]\d{3})+|\d+)[,.]\d{2}/g;
 
   for (const lines of documentData.pages) {
     const header = lines.find((line) => {
@@ -642,7 +642,7 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
 
     for (const line of lines) {
       const dateItem = line.items.find((item) =>
-        item.x < dateLimit && /\\b\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2}\\b/.test(item.value)
+        item.x < dateLimit && /\b\d{1,2}[./-]\d{1,2}[./-]20\d{2}\b/.test(item.value)
       );
       if (!dateItem) continue;
       const date = parseStatementDate(dateItem.value);
@@ -661,7 +661,7 @@ function parseBankStatementPdfDocument(documentData, filename = "") {
         .filter((item) => item.x > valueDateX + 8 && item.x < amountLeft)
         .map((item) => item.value)
         .join(" ")
-        .replace(/\\s+/g, " ")
+        .replace(/\s+/g, " ")
         .trim();
       if (!title || /(acilis bakiyesi|kapanis bakiyesi|opening balance|closing balance)/i.test(normalizeImportHeader(title))) continue;
 
