@@ -497,7 +497,7 @@ function parseBankStatementCsv(rawText, filename = "") {
   const isBalance = (header) => /(bakiye|balance|saldo|available balance|kontostand)/.test(header);
   const isDebit = (header) => /(borc|debit|soll|belastung|lastschrift|abgang|ausgabe|withdrawal|auszahlung|outgoing|outflow)/.test(header);
   const isCredit = (header) => /(alacak|credit|haben|deposit|einzahlung|gutschrift|zugang|einnahme|incoming|inflow)/.test(header);
-  const isAmount = (header) => !isBalance(header) && /(tutar|betrag|amount|umsatz|transaction value|transfer amount|betrag)/.test(header);
+  const isAmount = (header) => !isBalance(header) && /(tutar|betrag|amount|umsatz(?!art)|transaction value|transfer amount|betrag)/.test(header);
 
   let headerRow = -1, headers = [], dateIndex = -1, amountIndex = -1, descriptionIndex = -1;
   let debitIndexes = [], creditIndexes = [];
