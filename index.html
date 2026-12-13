@@ -68,6 +68,14 @@
       <button type="button" class="nav-tab" data-view="guide" id="uiNavGuide">✨ Nasıl Çalışır?</button>
     </nav>
 
+    <section class="guide-peek" aria-label="Kullanım rehberi">
+      <div>
+        <strong id="uiGuidePeekTitle"></strong>
+        <p id="uiGuidePeekText"></p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" id="uiGuidePeekBtn" data-view="guide"></button>
+    </section>
+
     <!-- Döviz Kurları Düzenleme Çubuğu (Açılır/Kapanır) -->
     <section class="rates-panel hidden" id="ratesPanel">
       <div class="rates-inner">
@@ -375,6 +383,11 @@
             <button type="button" class="seg-btn" id="typeIncomeBtn">Gelir (+)</button>
           </div>
 
+          <div class="quick-entry-block">
+            <strong id="uiQuickEntryLabel"></strong>
+            <div class="quick-entry-list" id="quickEntryList"></div>
+          </div>
+
           <div class="form-group">
             <label for="txTitle" id="uiLblTitle">Açıklama / Kurum Adı</label>
             <input type="text" id="txTitle" placeholder="Örn: REWE Market, Ev Kirası..." required />
@@ -499,7 +512,7 @@
 
     <!-- Web Sitesi Alt Bilgi (Footer) -->
     <footer class="site-footer">
-      <span id="uiFooterPrivacy">🔒 Verileriniz kendi cihazınızda/sunucunuzda güvenle saklanır. Harici bulut servislerine gönderilmez.</span>
+      <span id="uiFooterPrivacy">Yerel modda kayıtlar bu tarayıcıda tutulur. Sunucu modu açıksa veriler aynı sitenin API'sine gönderilebilir; döviz kurları harici servislerden alınır.</span>
       <span class="footer-meta">FinansAsistan Web App • TR / DE / EN • TRY / EUR / USD</span>
     </footer>
   </div>
