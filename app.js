@@ -1212,21 +1212,23 @@ function renderFxRateStatus() {
   const el = document.getElementById("fxRateStatus");
   if (!el) return;
   const labels = {
-    tr: { live: "Canlı ECB referans kuru •", stale: "Canlı kura ulaşılamadı; kayıtlı kur kullanılıyor •", none: "Canlı kura ulaşılamadı •", checked: "Son kontrol", rateDate: "Kur tarihi" },
-    de: { live: "Aktueller EZB-Referenzkurs •", stale: "EZB nicht erreichbar; gespeicherter Kurs •", none: "EZB nicht erreichbar •", checked: "Zuletzt geprüft", rateDate: "Kursdatum" },
-    en: { live: "Live ECB reference rate •", stale: "ECB unavailable; using saved rate •", none: "Live rate unavailable •", checked: "Last checked", rateDate: "Rate date" }
+    tr: { live: "Canlı ECB referans kuru •", stale: "Canlı kura ulaşılamadı; kayıtlı kur kullanılıyor •", none: "Canlı kura ulaşılamadı; kayıtlı ayarlar kullanılıyor.", checked: "Son kontrol", rateDate: "Kur tarihi", disclaimer: "Gösterge kurudur; banka/kart kuru ve komisyonu farklı olabilir.", refresh: "Şimdi güncelle" },
+    de: { live: "Aktueller EZB-Referenzkurs •", stale: "EZB nicht erreichbar; gespeicherter Kurs •", none: "Live-Kurs nicht erreichbar; gespeicherte Einstellungen werden verwendet.", checked: "Zuletzt geprüft", rateDate: "Kursdatum", disclaimer: "Referenzkurs; Bank- und Kartenkurse sowie Gebühren können abweichen.", refresh: "Jetzt aktualisieren" },
+    en: { live: "Live ECB reference rate •", stale: "ECB unavailable; using saved rate •", none: "Live rate unavailable; saved settings are in use.", checked: "Last checked", rateDate: "Rate date", disclaimer: "Reference rate only; bank/card rates and fees may differ.", refresh: "Refresh now" }
   };
   const words = labels[state.lang] || labels.tr;
+  const button = document.getElementById("refreshRatesBtn");
+  if (button && !button.disabled) button.textContent = words.refresh;
   const info = state.fxRateInfo;
   if (!info) {
-    el.textContent = words.none + " TRY / EUR / USD için kayıtlı ayarlar kullanılıyor.";
+    el.textContent = words.none;
     return;
   }
   const date = info.rateDate || "—";
   const checkedAt = Number(info.checkedAt || 0);
   const checked = checkedAt ? new Intl.DateTimeFormat(t().locale || "tr-TR", { dateStyle: "short", timeStyle: "short" }).format(new Date(checkedAt)) : "—";
   const status = state.fxRateUnavailable ? words.stale : words.live;
-  el.textContent = `${status} ${words.rateDate}: ${date} • ${words.checked}: ${checked}. Gösterge kurudur; banka/kart kuru ve komisyonu farklı olabilir.`;
+  el.textContent = `${status} ${words.rateDate}: ${date} • ${words.checked}: ${checked}. ${words.disclaimer}`;
 }
 
 /* --- Render Fonksiyonları --- */
