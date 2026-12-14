@@ -81,14 +81,11 @@
       <div class="rates-inner">
         <strong id="uiRatesTitle">Döviz Kurları (1 Birim = TRY)</strong>
         <div class="rates-inputs">
-          <label>1 EUR (€) =
-            <input type="number" id="rateEurInput" step="0.01" min="0.01" value="38.50" /> TRY
-          </label>
-          <label>1 USD ($) =
-            <input type="number" id="rateUsdInput" step="0.01" min="0.01" value="35.80" /> TRY
-          </label>
-          <button type="button" id="saveRatesBtn" class="btn btn-primary btn-sm">Kaydet</button>
+          <label>1 EUR (€) = <input type="number" id="rateEurInput" step="0.0001" min="0.0001" value="38.50" readonly /> TRY</label>
+          <label>1 USD ($) = <input type="number" id="rateUsdInput" step="0.0001" min="0.0001" value="35.80" readonly /> TRY</label>
+          <button type="button" id="refreshRatesBtn" class="btn btn-primary btn-sm">Şimdi güncelle</button>
         </div>
+        <p id="fxRateStatus" class="muted-sm" role="status" aria-live="polite">ECB referans kuru yükleniyor…</p>
       </div>
     </section>
 
@@ -541,7 +538,7 @@
       script.onerror = reject;
       document.body.appendChild(script);
     });
-    await loadClassicScript("app.js?v=7e6bfe70c61b6a0fc571e244d4eb22df9f5e3150");
+    await loadClassicScript("app.js?v=live-ecb-rates-20261214");
     await loadClassicScript("balance.js?v=7e6bfe70c61b6a0fc571e244d4eb22df9f5e3150");
   </script>
 </body>
