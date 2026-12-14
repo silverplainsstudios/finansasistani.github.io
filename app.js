@@ -74,6 +74,8 @@ const state = {
   theme: savedPrefs.theme || "light",
   baseCurrency: savedPrefs.baseCurrency || "TRY",
   ratesToTry: { TRY: 1.0, EUR: 38.50, USD: 35.80 },
+  fxRateInfo: null,
+  fxRateUnavailable: false,
   year: new Date().getFullYear(),
   month: new Date().getMonth() + 1,
   todayStr: formatISODate(new Date()),
@@ -885,36 +887,56 @@ function buildLocalSampleTransactions() {
 }
 
 
-async function syncLiveExchangeRates() {
+const FX_CACHE_KEY = "finansasistani_fx_cache_v1";
+const FX_CACHE_TTL_MS = 15 * 60 * 1000;
+
+async function syncLiveExchangeRates(force = false) {
   const now = Date.now();
-  const lastSync = Number(localStorage.getItem("fx_last_sync_ts") || "0");
-  if (now - lastSync < 15 * 60 * 1000) return;
-  let eurTry = null, usdTry = null;
+  let cached = null;
   try {
-    const r = await fetch("https://open.er-api.com/v6/latest/TRY");
-    if (r.ok) {
-      const d = await r.json();
-      if (d && d.rates && d.rates.EUR && d.rates.USD) {
-        eurTry = Number((1 / d.rates.EUR).toFixed(4));
-        usdTry = Number((1 / d.rates.USD).toFixed(4));
-      }
-    }
+    cached = JSON.parse(localStorage.getItem(FX_CACHE_KEY) || "null");
   } catch (_) {}
-  if (!eurTry || !usdTry) {
-    try {
-      const r2 = await fetch("https://api.frankfurter.app/latest?from=EUR&to=TRY,USD");
-      if (r2.ok) {
-        const d2 = await r2.json();
-        if (d2 && d2.rates && d2.rates.TRY && d2.rates.USD) {
-          eurTry = Number(d2.rates.TRY.toFixed(4));
-          usdTry = Number((d2.rates.TRY / d2.rates.USD).toFixed(4));
-        }
-      }
-    } catch (_) {}
+
+  if (cached && cached.ratesToTry && Number(cached.ratesToTry.EUR) > 0 && Number(cached.ratesToTry.USD) > 0) {
+    state.ratesToTry = { TRY: 1, EUR: Number(cached.ratesToTry.EUR), USD: Number(cached.ratesToTry.USD) };
+    state.fxRateInfo = cached;
+    state.fxRateUnavailable = false;
   }
-  if (eurTry > 0 && usdTry > 0) {
-    state.ratesToTry = { TRY: 1.0, EUR: eurTry, USD: usdTry };
+
+  if (!force && cached && now - Number(cached.checkedAt || 0) < FX_CACHE_TTL_MS) return true;
+
+  let timeoutId;
+  try {
+    const controller = new AbortController();
+    timeoutId = setTimeout(() => controller.abort(), 9000);
+    const response = await fetch(
+      "https://api.frankfurter.dev/v2/providers/ecb/rates?base=EUR&quotes=TRY,USD",
+      { signal: controller.signal, cache: "no-store" }
+    );
+    if (!response.ok) throw new Error("FX service returned " + response.status);
+    const rows = await response.json();
+    if (!Array.isArray(rows)) throw new Error("Unexpected FX response");
+
+    const eurTryRow = rows.find((row) => row.base === "EUR" && row.quote === "TRY");
+    const eurUsdRow = rows.find((row) => row.base === "EUR" && row.quote === "USD");
+    const eurTry = Number(eurTryRow && eurTryRow.rate);
+    const eurUsd = Number(eurUsdRow && eurUsdRow.rate);
+    if (!Number.isFinite(eurTry) || eurTry <= 0 || !Number.isFinite(eurUsd) || eurUsd <= 0) {
+      throw new Error("Required currencies are missing");
+    }
+
+    const record = {
+      ratesToTry: { TRY: 1, EUR: Number(eurTry.toFixed(6)), USD: Number((eurTry / eurUsd).toFixed(6)) },
+      rateDate: eurTryRow.date,
+      checkedAt: now,
+      source: "ECB via Frankfurter"
+    };
+    state.ratesToTry = record.ratesToTry;
+    state.fxRateInfo = record;
+    state.fxRateUnavailable = false;
+    localStorage.setItem(FX_CACHE_KEY, JSON.stringify(record));
     localStorage.setItem("fx_last_sync_ts", String(now));
+
     if (state.useApi) {
       try {
         await fetch("/api/settings", {
@@ -926,9 +948,14 @@ async function syncLiveExchangeRates() {
     } else {
       saveLocalStore();
     }
+    return true;
+  } catch (_) {
+    state.fxRateUnavailable = true;
+    return false;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 }
-
 /* --- Veri Yükleme & Kaydetme --- */
 async function loadState() {
   await syncLiveExchangeRates();
@@ -953,7 +980,7 @@ async function loadState() {
       state.documents = data.documents || [];
       state.monthlySavingsGoal = Number(data.monthly_savings_goal || 0);
       state.baseCurrency = data.base_currency || state.baseCurrency;
-      state.ratesToTry = { ...state.ratesToTry, ...(data.rates_to_try || {}) };
+      if (!state.fxRateInfo) state.ratesToTry = { ...state.ratesToTry, ...(data.rates_to_try || {}) };
       state.todayStr = data.today || state.todayStr;
       state.analysis = data.analysis;
       renderAll();
@@ -982,7 +1009,7 @@ async function loadState() {
   }
   state.transactions = stored.transactions || [];
   state.monthlySavingsGoal = Number(stored.monthlySavingsGoal || 0);
-  state.ratesToTry = { ...state.ratesToTry, ...(stored.ratesToTry || {}) };
+  if (!state.fxRateInfo) state.ratesToTry = { ...state.ratesToTry, ...(stored.ratesToTry || {}) };
   state.localDocs = stored.localDocs || {};
   state.documents = Object.entries(state.localDocs).map(([id, d]) => ({
     id,
@@ -1181,6 +1208,27 @@ function applyStaticTranslations() {
   renderQuickEntryPresets();
 }
 
+function renderFxRateStatus() {
+  const el = document.getElementById("fxRateStatus");
+  if (!el) return;
+  const labels = {
+    tr: { live: "Canlı ECB referans kuru •", stale: "Canlı kura ulaşılamadı; kayıtlı kur kullanılıyor •", none: "Canlı kura ulaşılamadı •", checked: "Son kontrol", rateDate: "Kur tarihi" },
+    de: { live: "Aktueller EZB-Referenzkurs •", stale: "EZB nicht erreichbar; gespeicherter Kurs •", none: "EZB nicht erreichbar •", checked: "Zuletzt geprüft", rateDate: "Kursdatum" },
+    en: { live: "Live ECB reference rate •", stale: "ECB unavailable; using saved rate •", none: "Live rate unavailable •", checked: "Last checked", rateDate: "Rate date" }
+  };
+  const words = labels[state.lang] || labels.tr;
+  const info = state.fxRateInfo;
+  if (!info) {
+    el.textContent = words.none + " TRY / EUR / USD için kayıtlı ayarlar kullanılıyor.";
+    return;
+  }
+  const date = info.rateDate || "—";
+  const checkedAt = Number(info.checkedAt || 0);
+  const checked = checkedAt ? new Intl.DateTimeFormat(t().locale || "tr-TR", { dateStyle: "short", timeStyle: "short" }).format(new Date(checkedAt)) : "—";
+  const status = state.fxRateUnavailable ? words.stale : words.live;
+  el.textContent = `${status} ${words.rateDate}: ${date} • ${words.checked}: ${checked}. Gösterge kurudur; banka/kart kuru ve komisyonu farklı olabilir.`;
+}
+
 /* --- Render Fonksiyonları --- */
 function renderAll() {
   applyStaticTranslations();
@@ -1190,6 +1238,7 @@ function renderAll() {
 
   document.getElementById("rateEurInput").value = state.ratesToTry.EUR;
   document.getElementById("rateUsdInput").value = state.ratesToTry.USD;
+  renderFxRateStatus();
 
   document.getElementById("currentPeriodLabel").textContent =
     `${tr.months[state.month - 1]} ${state.year}`;
@@ -2080,20 +2129,13 @@ const initializeApp = () => {
     document.getElementById("ratesPanel").classList.toggle("hidden");
   });
 
-  document.getElementById("saveRatesBtn").addEventListener("click", async () => {
-    const eur = Math.max(0.01, parseFloat(document.getElementById("rateEurInput").value || "38.5"));
-    const usd = Math.max(0.01, parseFloat(document.getElementById("rateUsdInput").value || "35.8"));
-    state.ratesToTry = { TRY: 1.0, EUR: eur, USD: usd };
-    if (state.useApi) {
-      await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rates_to_try: state.ratesToTry })
-      });
-    } else {
-      saveLocalStore();
-    }
-    document.getElementById("ratesPanel").classList.add("hidden");
+  document.getElementById("refreshRatesBtn").addEventListener("click", async () => {
+    const button = document.getElementById("refreshRatesBtn");
+    button.disabled = true;
+    button.textContent = state.lang === "de" ? "Wird aktualisiert…" : state.lang === "en" ? "Refreshing…" : "Güncelleniyor…";
+    await syncLiveExchangeRates(true);
+    button.disabled = false;
+    button.textContent = state.lang === "de" ? "Jetzt aktualisieren" : state.lang === "en" ? "Refresh now" : "Şimdi güncelle";
     await loadState();
   });
 
